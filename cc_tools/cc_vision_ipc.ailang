@@ -46,6 +46,29 @@ FixedPool.CCVisMailbox {
     "out_buf":       Initialize=0, CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // BASE64 ENCODER TABLE & HELPER
 // =============================================================================
@@ -59,18 +82,18 @@ Function.CCVis_Base64Encode {
         i = 0
         out_idx = 0
         WhileLoop LessThan(i, src_len) {
-            b0 = GetByte(src_buf, i)
+            b0 = RDMEM_8(src_buf, i)
             b1 = 0
             b2 = 0
             has_b1 = 0
             has_b2 = 0
 
             IfCondition LessThan(Add(i, 1), src_len) ThenBlock: {
-                b1 = GetByte(src_buf, Add(i, 1))
+                b1 = RDMEM_8(src_buf, Add(i, 1))
                 has_b1 = 1
             }
             IfCondition LessThan(Add(i, 2), src_len) ThenBlock: {
-                b2 = GetByte(src_buf, Add(i, 2))
+                b2 = RDMEM_8(src_buf, Add(i, 2))
                 has_b2 = 1
             }
 
@@ -79,31 +102,31 @@ Function.CCVis_Base64Encode {
             idx2 = Add(ShiftLeft(BitwiseAnd(b1, 15), 2), ShiftRight(b2, 6))
             idx3 = BitwiseAnd(b2, 63)
 
-            SetByte(out_buf, out_idx, GetByte(b64_table, idx0))
+            WRMEM_8(out_buf, out_idx, RDMEM_8(b64_table, idx0))
             out_idx = Add(out_idx, 1)
 
-            SetByte(out_buf, out_idx, GetByte(b64_table, idx1))
+            WRMEM_8(out_buf, out_idx, RDMEM_8(b64_table, idx1))
             out_idx = Add(out_idx, 1)
 
             IfCondition EqualTo(has_b1, 1) ThenBlock: {
-                SetByte(out_buf, out_idx, GetByte(b64_table, idx2))
+                WRMEM_8(out_buf, out_idx, RDMEM_8(b64_table, idx2))
                 out_idx = Add(out_idx, 1)
             } ElseBlock: {
-                SetByte(out_buf, out_idx, 61) // '='
+                WRMEM_8(out_buf, out_idx, 61) // '='
                 out_idx = Add(out_idx, 1)
             }
 
             IfCondition EqualTo(has_b2, 1) ThenBlock: {
-                SetByte(out_buf, out_idx, GetByte(b64_table, idx3))
+                WRMEM_8(out_buf, out_idx, RDMEM_8(b64_table, idx3))
                 out_idx = Add(out_idx, 1)
             } ElseBlock: {
-                SetByte(out_buf, out_idx, 61) // '='
+                WRMEM_8(out_buf, out_idx, 61) // '='
                 out_idx = Add(out_idx, 1)
             }
 
             i = Add(i, 3)
         }
-        SetByte(out_buf, out_idx, 0)
+        WRMEM_8(out_buf, out_idx, 0)
         ReturnValue(out_idx)
     }
 }
@@ -118,10 +141,10 @@ Function.CCVis_DetectMime {
     Body: {
         IfCondition LessThan(len, 4) ThenBlock: { ReturnValue("invalid") }
 
-        b0 = GetByte(buf, 0)
-        b1 = GetByte(buf, 1)
-        b2 = GetByte(buf, 2)
-        b3 = GetByte(buf, 3)
+        b0 = RDMEM_8(buf, 0)
+        b1 = RDMEM_8(buf, 1)
+        b2 = RDMEM_8(buf, 2)
+        b3 = RDMEM_8(buf, 3)
 
         // PNG: 89 50 4E 47
         IfCondition And(EqualTo(b0, 137), EqualTo(b1, 80)) ThenBlock: {
@@ -148,8 +171,8 @@ Function.CCVis_DetectMime {
         IfCondition And(EqualTo(b0, 82), EqualTo(b1, 73)) ThenBlock: {
             IfCondition And(EqualTo(b2, 70), EqualTo(b3, 70)) ThenBlock: {
                 IfCondition GreaterEqual(len, 12) ThenBlock: {
-                    IfCondition And(EqualTo(GetByte(buf, 8), 87), EqualTo(GetByte(buf, 9), 69)) ThenBlock: {
-                        IfCondition And(EqualTo(GetByte(buf, 10), 66), EqualTo(GetByte(buf, 11), 80)) ThenBlock: {
+                    IfCondition And(EqualTo(RDMEM_8(buf, 8), 87), EqualTo(RDMEM_8(buf, 9), 69)) ThenBlock: {
+                        IfCondition And(EqualTo(RDMEM_8(buf, 10), 66), EqualTo(RDMEM_8(buf, 11), 80)) ThenBlock: {
                             ReturnValue("image/webp")
                         }
                     }
@@ -203,9 +226,9 @@ Function.CCVis_SvgAttrInt {
         need = Add(alen, 3)
         needle = Allocate(need)
         MemoryCopy(needle, attr, alen)
-        SetByte(needle, alen, 61)         // '='
-        SetByte(needle, Add(alen, 1), 34) // '"'
-        SetByte(needle, Add(alen, 2), 0)
+        WRMEM_8(needle, alen, 61)         // '='
+        WRMEM_8(needle, Add(alen, 1), 34) // '"'
+        WRMEM_8(needle, Add(alen, 2), 0)
 
         idx = StringIndexOf(buf, needle)
         Deallocate(needle, need)
@@ -214,9 +237,9 @@ Function.CCVis_SvgAttrInt {
         IfCondition LessThan(idx, 0) ThenBlock: {
             needle2 = Allocate(need)
             MemoryCopy(needle2, attr, alen)
-            SetByte(needle2, alen, 61)
-            SetByte(needle2, Add(alen, 1), 39) // '\''
-            SetByte(needle2, Add(alen, 2), 0)
+            WRMEM_8(needle2, alen, 61)
+            WRMEM_8(needle2, Add(alen, 1), 39) // '\''
+            WRMEM_8(needle2, Add(alen, 2), 0)
             idx = StringIndexOf(buf, needle2)
             Deallocate(needle2, need)
         }
@@ -237,7 +260,7 @@ Function.CCVis_SvgNthNumber {
         WhileLoop 1 {
             // Skip separators (space, tab, LF, CR, comma, '=', quote).
             WhileLoop 1 {
-                c = GetByte(p, 0)
+                c = RDMEM_8(p, 0)
                 IfCondition EqualTo(c, 0) ThenBlock: { ReturnValue(0) }
                 is_sep = Or(Or(Or(EqualTo(c, 32), EqualTo(c, 9)), Or(EqualTo(c, 10), EqualTo(c, 13))), Or(Or(EqualTo(c, 44), EqualTo(c, 61)), Or(EqualTo(c, 34), EqualTo(c, 39))))
                 IfCondition EqualTo(is_sep, 0) ThenBlock: { BreakLoop }
@@ -249,7 +272,7 @@ Function.CCVis_SvgNthNumber {
             }
             // Skip number chars (digits, sign, decimal point).
             WhileLoop 1 {
-                c = GetByte(p, 0)
+                c = RDMEM_8(p, 0)
                 IfCondition EqualTo(c, 0) ThenBlock: { ReturnValue(0) }
                 is_num = Or(Or(And(GreaterEqual(c, 48), LessEqual(c, 57)), EqualTo(c, 45)), Or(EqualTo(c, 43), EqualTo(c, 46)))
                 IfCondition EqualTo(is_num, 0) ThenBlock: { BreakLoop }
@@ -272,24 +295,24 @@ Function.CCVis_ExtractDimensions {
         // PNG: Width @ 16 (BE), Height @ 20 (BE)
         IfCondition EqualTo(StringCompare(mime, "image/png"), 0) ThenBlock: {
             IfCondition GreaterEqual(len, 24) ThenBlock: {
-                w = Add(ShiftLeft(GetByte(buf, 16), 24), Add(ShiftLeft(GetByte(buf, 17), 16), Add(ShiftLeft(GetByte(buf, 18), 8), GetByte(buf, 19))))
-                h = Add(ShiftLeft(GetByte(buf, 20), 24), Add(ShiftLeft(GetByte(buf, 21), 16), Add(ShiftLeft(GetByte(buf, 22), 8), GetByte(buf, 23))))
+                w = Add(ShiftLeft(RDMEM_8(buf, 16), 24), Add(ShiftLeft(RDMEM_8(buf, 17), 16), Add(ShiftLeft(RDMEM_8(buf, 18), 8), RDMEM_8(buf, 19))))
+                h = Add(ShiftLeft(RDMEM_8(buf, 20), 24), Add(ShiftLeft(RDMEM_8(buf, 21), 16), Add(ShiftLeft(RDMEM_8(buf, 22), 8), RDMEM_8(buf, 23))))
             }
         }
 
         // GIF: Width @ 6 (LE), Height @ 8 (LE)
         IfCondition EqualTo(StringCompare(mime, "image/gif"), 0) ThenBlock: {
             IfCondition GreaterEqual(len, 10) ThenBlock: {
-                w = Add(GetByte(buf, 6), ShiftLeft(GetByte(buf, 7), 8))
-                h = Add(GetByte(buf, 8), ShiftLeft(GetByte(buf, 9), 8))
+                w = Add(RDMEM_8(buf, 6), ShiftLeft(RDMEM_8(buf, 7), 8))
+                h = Add(RDMEM_8(buf, 8), ShiftLeft(RDMEM_8(buf, 9), 8))
             }
         }
 
         // BMP: Width @ 18 (LE 32-bit), Height @ 22 (LE 32-bit)
         IfCondition EqualTo(StringCompare(mime, "image/bmp"), 0) ThenBlock: {
             IfCondition GreaterEqual(len, 26) ThenBlock: {
-                w = Add(GetByte(buf, 18), Add(ShiftLeft(GetByte(buf, 19), 8), Add(ShiftLeft(GetByte(buf, 20), 16), ShiftLeft(GetByte(buf, 21), 24))))
-                h = Add(GetByte(buf, 22), Add(ShiftLeft(GetByte(buf, 23), 8), Add(ShiftLeft(GetByte(buf, 24), 16), ShiftLeft(GetByte(buf, 25), 24))))
+                w = Add(RDMEM_8(buf, 18), Add(ShiftLeft(RDMEM_8(buf, 19), 8), Add(ShiftLeft(RDMEM_8(buf, 20), 16), ShiftLeft(RDMEM_8(buf, 21), 24))))
+                h = Add(RDMEM_8(buf, 22), Add(ShiftLeft(RDMEM_8(buf, 23), 8), Add(ShiftLeft(RDMEM_8(buf, 24), 16), ShiftLeft(RDMEM_8(buf, 25), 24))))
             }
         }
 
@@ -298,16 +321,16 @@ Function.CCVis_ExtractDimensions {
             idx = 2
             max_scan = Subtract(len, 9)
             WhileLoop LessThan(idx, max_scan) {
-                b_curr = GetByte(buf, idx)
+                b_curr = RDMEM_8(buf, idx)
                 IfCondition EqualTo(b_curr, 255) ThenBlock: {
-                    marker = GetByte(buf, Add(idx, 1))
+                    marker = RDMEM_8(buf, Add(idx, 1))
                     IfCondition EqualTo(CCVis_IsSOFMarker(marker), 1) ThenBlock: {
-                        h = Add(ShiftLeft(GetByte(buf, Add(idx, 5)), 8), GetByte(buf, Add(idx, 6)))
-                        w = Add(ShiftLeft(GetByte(buf, Add(idx, 7)), 8), GetByte(buf, Add(idx, 8)))
+                        h = Add(ShiftLeft(RDMEM_8(buf, Add(idx, 5)), 8), RDMEM_8(buf, Add(idx, 6)))
+                        w = Add(ShiftLeft(RDMEM_8(buf, Add(idx, 7)), 8), RDMEM_8(buf, Add(idx, 8)))
                         BreakLoop
                     } ElseBlock: {
                         IfCondition And(NotEqual(marker, 0), NotEqual(marker, 255)) ThenBlock: {
-                            seg_len = Add(ShiftLeft(GetByte(buf, Add(idx, 2)), 8), GetByte(buf, Add(idx, 3)))
+                            seg_len = Add(ShiftLeft(RDMEM_8(buf, Add(idx, 2)), 8), RDMEM_8(buf, Add(idx, 3)))
                             IfCondition GreaterThan(seg_len, 2) ThenBlock: {
                                 idx = Add(idx, Add(seg_len, 1))
                             }
@@ -321,18 +344,18 @@ Function.CCVis_ExtractDimensions {
         // WEBP: VP8, VP8L, VP8X
         IfCondition EqualTo(StringCompare(mime, "image/webp"), 0) ThenBlock: {
             IfCondition GreaterEqual(len, 30) ThenBlock: {
-                c0 = GetByte(buf, 12) c1 = GetByte(buf, 13) c2 = GetByte(buf, 14) c3 = GetByte(buf, 15)
+                c0 = RDMEM_8(buf, 12) c1 = RDMEM_8(buf, 13) c2 = RDMEM_8(buf, 14) c3 = RDMEM_8(buf, 15)
                 // VP8X (Extended)
                 IfCondition And(EqualTo(c0, 86), EqualTo(c1, 80)) ThenBlock: {
                     IfCondition And(EqualTo(c2, 56), EqualTo(c3, 88)) ThenBlock: {
-                        w = Add(1, Add(GetByte(buf, 24), Add(ShiftLeft(GetByte(buf, 25), 8), ShiftLeft(GetByte(buf, 26), 16))))
-                        h = Add(1, Add(GetByte(buf, 27), Add(ShiftLeft(GetByte(buf, 28), 8), ShiftLeft(GetByte(buf, 29), 16))))
+                        w = Add(1, Add(RDMEM_8(buf, 24), Add(ShiftLeft(RDMEM_8(buf, 25), 8), ShiftLeft(RDMEM_8(buf, 26), 16))))
+                        h = Add(1, Add(RDMEM_8(buf, 27), Add(ShiftLeft(RDMEM_8(buf, 28), 8), ShiftLeft(RDMEM_8(buf, 29), 16))))
                     }
                 }
                 // VP8L (Lossless)
                 IfCondition And(EqualTo(c0, 86), EqualTo(c1, 80)) ThenBlock: {
                     IfCondition And(EqualTo(c2, 56), EqualTo(c3, 76)) ThenBlock: {
-                        b21 = GetByte(buf, 21) b22 = GetByte(buf, 22) b23 = GetByte(buf, 23) b24 = GetByte(buf, 24)
+                        b21 = RDMEM_8(buf, 21) b22 = RDMEM_8(buf, 22) b23 = RDMEM_8(buf, 23) b24 = RDMEM_8(buf, 24)
                         w = Add(1, BitwiseAnd(Add(b21, ShiftLeft(b22, 8)), 16383))
                         h = Add(1, BitwiseAnd(ShiftRight(Add(b22, Add(ShiftLeft(b23, 8), ShiftLeft(b24, 16))), 6), 16383))
                     }
@@ -340,8 +363,8 @@ Function.CCVis_ExtractDimensions {
                 // VP8 (Lossy)
                 IfCondition And(EqualTo(c0, 86), EqualTo(c1, 80)) ThenBlock: {
                     IfCondition And(EqualTo(c2, 56), EqualTo(c3, 32)) ThenBlock: {
-                        w = BitwiseAnd(Add(GetByte(buf, 26), ShiftLeft(GetByte(buf, 27), 8)), 16383)
-                        h = BitwiseAnd(Add(GetByte(buf, 28), ShiftLeft(GetByte(buf, 29), 8)), 16383)
+                        w = BitwiseAnd(Add(RDMEM_8(buf, 26), ShiftLeft(RDMEM_8(buf, 27), 8)), 16383)
+                        h = BitwiseAnd(Add(RDMEM_8(buf, 28), ShiftLeft(RDMEM_8(buf, 29), 8)), 16383)
                     }
                 }
             }
@@ -394,7 +417,7 @@ Function.CCVis_Do {
     Input: out_truncated_ptr: Address
     Output: Address
     Body: {
-        StoreValue(out_truncated_ptr, 0, "dword")
+        WRMEM_32(out_truncated_ptr, 0)
         was_truncated = 0
 
         path = UtilArgs_GetString(args, "path")
@@ -412,8 +435,8 @@ Function.CCVis_Do {
         IfCondition GreaterThan(StringLength(path), 7) ThenBlock: {
             pfx7 = Allocate(8)
             i = 0
-            WhileLoop LessThan(i, 7) { SetByte(pfx7, i, GetByte(path, i)) i = Add(i, 1) }
-            SetByte(pfx7, 7, 0)
+            WhileLoop LessThan(i, 7) { WRMEM_8(pfx7, i, RDMEM_8(path, i)) i = Add(i, 1) }
+            WRMEM_8(pfx7, 7, 0)
             IfCondition EqualTo(StringCompare(pfx7, "http://"), 0) ThenBlock: {
                 is_url = 1
             }
@@ -422,8 +445,8 @@ Function.CCVis_Do {
         IfCondition GreaterThan(StringLength(path), 8) ThenBlock: {
             pfx8 = Allocate(9)
             i = 0
-            WhileLoop LessThan(i, 8) { SetByte(pfx8, i, GetByte(path, i)) i = Add(i, 1) }
-            SetByte(pfx8, 8, 0)
+            WhileLoop LessThan(i, 8) { WRMEM_8(pfx8, i, RDMEM_8(path, i)) i = Add(i, 1) }
+            WRMEM_8(pfx8, 8, 0)
             IfCondition EqualTo(StringCompare(pfx8, "https://"), 0) ThenBlock: {
                 is_url = 1
             }
@@ -433,7 +456,7 @@ Function.CCVis_Do {
         IfCondition EqualTo(is_url, 1) ThenBlock: {
             handle = HTTP.GetStream(path, "User-Agent: Mozilla/5.0\n", 5000, 30000)
             IfCondition EqualTo(handle, 0) ThenBlock: { ReturnValue(0) }
-            fd = Dereference(Add(handle, 4), "dword")
+            fd = RDMEM_32(handle, 4)
             WhileLoop 1 {
                 rem = Subtract(CCVisConst.MAX_FILE_SZ, bytes_read)
                 IfCondition LessEqual(rem, 0) ThenBlock: {
@@ -461,7 +484,7 @@ Function.CCVis_Do {
         IfCondition LessEqual(bytes_read, 0) ThenBlock: { ReturnValue(0) }
 
         // Null-terminate so text formats (SVG) are safe for string ops.
-        SetByte(CCVisMailbox.buf, bytes_read, 0)
+        WRMEM_8(CCVisMailbox.buf, bytes_read, 0)
 
         mime = CCVis_DetectMime(CCVisMailbox.buf, bytes_read)
         IfCondition EqualTo(StringCompare(mime, "invalid"), 0) ThenBlock: {
@@ -517,7 +540,7 @@ Function.CCVis_Do {
                 IfCondition GreaterThan(prev_len, 512) ThenBlock: { prev_len = 512 }
                 b64_prev = Allocate(520)
                 MemoryCopy(b64_prev, CCVisMailbox.b64_buf, prev_len)
-                SetByte(b64_prev, prev_len, 0)
+                WRMEM_8(b64_prev, prev_len, 0)
                 res = StringConcat(res, b64_prev)
                 Deallocate(b64_prev, 520)
                 IfCondition GreaterThan(b64_len, 512) ThenBlock: {
@@ -532,7 +555,7 @@ Function.CCVis_Do {
 
         res = StringConcat(res, "\nStatus: Image verified and Base64 payload prepared for vision model analysis.\n")
 
-        StoreValue(out_truncated_ptr, was_truncated, "dword")
+        WRMEM_32(out_truncated_ptr, was_truncated)
         ReturnValue(res)
     }
 }
@@ -565,6 +588,9 @@ SubRoutine.Main {
 
         req_str = PlatformIPC_RecvMsg(client_fd)
         IfCondition Or(EqualTo(req_str, 0), EqualTo(StringLength(req_str), 0)) ThenBlock: {
+            IfCondition And(NotEqual(req_str, 0), NotEqual(req_str, -1)) ThenBlock: {
+                Deallocate(req_str, Add(StringLength(req_str), 1))
+            }
             IfCondition NotEqual(client_fd, CCVisState.listen_fd) ThenBlock: {
                 PlatformIPC_Close(client_fd)
             }
@@ -572,12 +598,18 @@ SubRoutine.Main {
         }
 
         parsed = ParseJSON(req_str)
+        IfCondition And(NotEqual(req_str, 0), NotEqual(req_str, -1)) ThenBlock: {
+            Deallocate(req_str, Add(StringLength(req_str), 1))
+        }
         IfCondition EqualTo(parsed, 0) ThenBlock: {
             err_resp = JSON.NewObject()
             JSON.SetString(err_resp, "method", "result")
             JSON.SetBool(err_resp, "ok", 0)
             JSON.SetString(err_resp, "error", "invalid JSON request")
-            PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(err_resp))
+            wire = JSON.SerializeObject(err_resp)
+            PlatformIPC_SendMsg(client_fd, wire)
+            Deallocate(wire, Add(StringLength(wire), 1))
+            Ipc_FreeShallow(err_resp)
             PlatformIPC_Close(client_fd)
             ContinueLoop
         }
@@ -596,8 +628,14 @@ SubRoutine.Main {
             IfCondition NotEqual(schema_obj, 0) ThenBlock: {
                 JSON.SetObject(sresp, "schema", schema_obj)
             }
-            PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(sresp))
+            wire2 = JSON.SerializeObject(sresp)
+            PlatformIPC_SendMsg(client_fd, wire2)
+            Deallocate(wire2, Add(StringLength(wire2), 1))
+            Ipc_FreeShallow(sresp)
             JSON.Free(parsed_schema)
+            IfCondition NotEqual(schema_str, 0) ThenBlock: {
+                Deallocate(schema_str, Add(StringLength(schema_str), 1))
+            }
             PlatformIPC_Close(client_fd)
             ContinueLoop
         }
@@ -605,8 +643,8 @@ SubRoutine.Main {
         IfCondition EqualTo(StringCompare(meth, "call"), 0) ThenBlock: {
             args = JSON.GetObject(obj, "args")
             trunc = Allocate(4)
-            output_str = CCVis_Do(args, trunc, CCVisMailbox.out_buf)
-            is_trunc = Dereference(trunc, "dword")
+            output_str = CCVis_Do(args, trunc)
+            is_trunc = RDMEM_32(trunc)
             Deallocate(trunc, 4)
 
             resp = JSON.NewObject()
@@ -622,7 +660,10 @@ SubRoutine.Main {
                 JSON.SetString(resp, "error", "Failed to process image path or URL")
             }
 
-            PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+            wire2 = JSON.SerializeObject(resp)
+            PlatformIPC_SendMsg(client_fd, wire2)
+            Deallocate(wire2, Add(StringLength(wire2), 1))
+            Ipc_FreeShallow(resp)
             PlatformIPC_Close(client_fd)
             ContinueLoop
         }

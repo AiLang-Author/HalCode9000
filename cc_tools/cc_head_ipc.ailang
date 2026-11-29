@@ -39,6 +39,28 @@ FixedPool.CCHeadState {
     "running":       Initialize=1, CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
 Function.CCHead_BuildSchema {
     Output: Address
     Body: {
@@ -59,16 +81,16 @@ Function.CCHead_DoRead {
         path = UtilArgs_GetString(args, "path")
         lines_want = UtilArgs_GetInt(args, "lines")
         IfCondition LessEqual(lines_want, 0) ThenBlock: { lines_want = 10 }
-        StoreValue(out_truncated_ptr, 0, "dword")
+        WRMEM_32(out_truncated_ptr, 0)
 
         IfCondition EqualTo(path, 0) ThenBlock: {
             msg = "missing path"
             i = 0
             WhileLoop LessThan(i, StringLength(msg)) {
-                SetByte(err_buf, i, GetByte(msg, i))
+                WRMEM_8(err_buf, i, RDMEM_8(msg, i))
                 i = Add(i, 1)
             }
-            SetByte(err_buf, StringLength(msg), 0)
+            WRMEM_8(err_buf, StringLength(msg), 0)
             ReturnValue(0)
         }
 
@@ -77,15 +99,15 @@ Function.CCHead_DoRead {
             prefix = "open failed: "
             i = 0
             WhileLoop LessThan(i, StringLength(prefix)) {
-                SetByte(err_buf, i, GetByte(prefix, i))
+                WRMEM_8(err_buf, i, RDMEM_8(prefix, i))
                 i = Add(i, 1)
             }
             j = 0
             WhileLoop LessThan(j, StringLength(path)) {
-                SetByte(err_buf, Add(i, j), GetByte(path, j))
+                WRMEM_8(err_buf, Add(i, j), RDMEM_8(path, j))
                 j = Add(j, 1)
             }
-            SetByte(err_buf, Add(i, j), 0)
+            WRMEM_8(err_buf, Add(i, j), 0)
             ReturnValue(0)
         }
 
@@ -100,11 +122,11 @@ Function.CCHead_DoRead {
             i = 0
             WhileLoop LessThan(i, n) {
                 IfCondition GreaterEqual(out_used, CCHeadConst.MAX_OUTPUT) ThenBlock: {
-                    StoreValue(out_truncated_ptr, 1, "dword")
+                    WRMEM_32(out_truncated_ptr, 1)
                     BreakLoop
                 }
-                ch = GetByte(chunk, i)
-                SetByte(out, out_used, ch)
+                ch = RDMEM_8(chunk, i)
+                WRMEM_8(out, out_used, ch)
                 out_used = Add(out_used, 1)
                 IfCondition EqualTo(ch, 10) ThenBlock: {
                     lines_seen = Add(lines_seen, 1)
@@ -114,7 +136,7 @@ Function.CCHead_DoRead {
             }
         }
 
-        SetByte(out, out_used, 0)
+        WRMEM_8(out, out_used, 0)
         Deallocate(chunk, CCHeadConst.READ_CHUNK)
         SystemCall(CCHeadSys.SYS_CLOSE, fd, 0, 0, 0, 0)
         ReturnValue(out)
@@ -131,7 +153,10 @@ Function.CCHead_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", error_msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -147,7 +172,10 @@ Function.CCHead_SendResult {
         JSON.SetBool(resp, "ok", 1)
         IfCondition NotEqual(content, 0) ThenBlock: { JSON.SetString(resp, "content", content) }
         IfCondition EqualTo(truncated, 1) ThenBlock: { JSON.SetBool(resp, "truncated", 1) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -160,7 +188,14 @@ Function.CCHead_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -196,11 +231,11 @@ Function.CCHead_HandleRequest {
                 ReturnValue(0)
             }
             err_buf = Allocate(256)
-            SetByte(err_buf, 0, 0)
+            WRMEM_8(err_buf, 0, 0)
             trunc_holder = Allocate(8)
-            StoreValue(trunc_holder, 0, "dword")
+            WRMEM_32(trunc_holder, 0)
             content = CCHead_DoRead(validated, trunc_holder, err_buf)
-            truncated = Dereference(trunc_holder, "dword")
+            truncated = RDMEM_32(trunc_holder)
             Deallocate(trunc_holder, 8)
             IfCondition EqualTo(content, 0) ThenBlock: {
                 CCHead_SendError(client_fd, id, err_buf)
@@ -246,6 +281,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCHead_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

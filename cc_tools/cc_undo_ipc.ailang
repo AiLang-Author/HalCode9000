@@ -66,6 +66,29 @@ FixedPool.CCUndoState {
     "bak_len":   Initialize=0,  CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // SCHEMA
 // =============================================================================
@@ -100,25 +123,25 @@ Function.CCUndo_GetHome {
         }
         i = 0
         WhileLoop LessThan(i, n) {
-            IfCondition EqualTo(GetByte(buf, i), 72) ThenBlock: {
-                IfCondition EqualTo(GetByte(buf, Add(i, 1)), 79) ThenBlock: {
-                    IfCondition EqualTo(GetByte(buf, Add(i, 2)), 77) ThenBlock: {
-                        IfCondition EqualTo(GetByte(buf, Add(i, 3)), 69) ThenBlock: {
-                            IfCondition EqualTo(GetByte(buf, Add(i, 4)), 61) ThenBlock: {
+            IfCondition EqualTo(RDMEM_8(buf, i), 72) ThenBlock: {
+                IfCondition EqualTo(RDMEM_8(buf, Add(i, 1)), 79) ThenBlock: {
+                    IfCondition EqualTo(RDMEM_8(buf, Add(i, 2)), 77) ThenBlock: {
+                        IfCondition EqualTo(RDMEM_8(buf, Add(i, 3)), 69) ThenBlock: {
+                            IfCondition EqualTo(RDMEM_8(buf, Add(i, 4)), 61) ThenBlock: {
                                 val_start = Add(i, 5)
                                 val_end = val_start
                                 WhileLoop LessThan(val_end, n) {
-                                    IfCondition EqualTo(GetByte(buf, val_end), 0) ThenBlock: { BreakLoop }
+                                    IfCondition EqualTo(RDMEM_8(buf, val_end), 0) ThenBlock: { BreakLoop }
                                     val_end = Add(val_end, 1)
                                 }
                                 val_len = Subtract(val_end, val_start)
                                 out = Allocate(Add(val_len, 1))
                                 k = 0
                                 WhileLoop LessThan(k, val_len) {
-                                    SetByte(out, k, GetByte(buf, Add(val_start, k)))
+                                    WRMEM_8(out, k, RDMEM_8(buf, Add(val_start, k)))
                                     k = Add(k, 1)
                                 }
-                                SetByte(out, val_len, 0)
+                                WRMEM_8(out, val_len, 0)
                                 Deallocate(buf, 8192)
                                 ReturnValue(out)
                             }
@@ -127,7 +150,7 @@ Function.CCUndo_GetHome {
                 }
             }
             WhileLoop LessThan(i, n) {
-                IfCondition EqualTo(GetByte(buf, i), 0) ThenBlock: { BreakLoop }
+                IfCondition EqualTo(RDMEM_8(buf, i), 0) ThenBlock: { BreakLoop }
                 i = Add(i, 1)
             }
             i = Add(i, 1)
@@ -195,7 +218,7 @@ Function.CCUndo_ReadRedoHead {
             Deallocate(buf, 32)
             ReturnValue(0)
         }
-        SetByte(buf, n, 0)
+        WRMEM_8(buf, n, 0)
         val = StringToInt(buf)
         Deallocate(buf, 32)
         ReturnValue(val)
@@ -260,7 +283,7 @@ Function.CCUndo_ReadHead {
             Deallocate(buf, 32)
             ReturnValue(0)
         }
-        SetByte(buf, n, 0)
+        WRMEM_8(buf, n, 0)
         val = StringToInt(buf)
         Deallocate(buf, 32)
         ReturnValue(val)
@@ -298,7 +321,7 @@ Function.CCUndo_ReadFile {
         IfCondition LessThan(fd, 0) ThenBlock: { ReturnValue(0) }
         stat_buf = Allocate(144)
         SystemCall(CCUndoSys.SYS_FSTAT, fd, stat_buf, 0, 0, 0)
-        size = Dereference(Add(stat_buf, 48))
+        size = RDMEM_64(stat_buf, 48)
         Deallocate(stat_buf, 144)
         IfCondition GreaterThan(size, CCUndoConst.MAX_FILE) ThenBlock: {
             SystemCall(CCUndoSys.SYS_CLOSE, fd, 0, 0, 0, 0)
@@ -311,7 +334,7 @@ Function.CCUndo_ReadFile {
             IfCondition LessEqual(n, 0) ThenBlock: { BreakLoop }
             total = Add(total, n)
         }
-        SetByte(buf, total, 0)
+        WRMEM_8(buf, total, 0)
         SystemCall(CCUndoSys.SYS_CLOSE, fd, 0, 0, 0, 0)
         CCUndoState.bak_len = total
         ReturnValue(buf)
@@ -365,10 +388,10 @@ Function.CCUndo_WriteErr {
         mlen = StringLength(msg)
         i = 0
         WhileLoop LessThan(i, mlen) {
-            SetByte(err_buf, i, GetByte(msg, i))
+            WRMEM_8(err_buf, i, RDMEM_8(msg, i))
             i = Add(i, 1)
         }
-        SetByte(err_buf, mlen, 0)
+        WRMEM_8(err_buf, mlen, 0)
     }
 }
 
@@ -512,12 +535,12 @@ Function.CCUndo_UnderPath {
         IfCondition LessThan(plen, rlen) ThenBlock: { ReturnValue(0) }
         i = 0
         WhileLoop LessThan(i, rlen) {
-            IfCondition NotEqual(GetByte(path, i), GetByte(root, i)) ThenBlock: { ReturnValue(0) }
+            IfCondition NotEqual(RDMEM_8(path, i), RDMEM_8(root, i)) ThenBlock: { ReturnValue(0) }
             i = Add(i, 1)
         }
         IfCondition EqualTo(plen, rlen) ThenBlock: { ReturnValue(1) }
-        IfCondition EqualTo(GetByte(root, Subtract(rlen, 1)), 47) ThenBlock: { ReturnValue(1) }
-        IfCondition EqualTo(GetByte(path, rlen), 47) ThenBlock: { ReturnValue(1) }
+        IfCondition EqualTo(RDMEM_8(root, Subtract(rlen, 1)), 47) ThenBlock: { ReturnValue(1) }
+        IfCondition EqualTo(RDMEM_8(path, rlen), 47) ThenBlock: { ReturnValue(1) }
         ReturnValue(0)
     }
 }
@@ -777,7 +800,10 @@ Function.CCUndo_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", error_msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -791,7 +817,10 @@ Function.CCUndo_SendResult {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 1)
         JSON.SetString(resp, "content", content)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -806,7 +835,14 @@ Function.CCUndo_SendSchema {
         IfCondition NotEqual(schema_obj, 0) ThenBlock: {
             JSON.SetObject(resp, "schema", schema_obj)
         }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -847,7 +883,7 @@ Function.CCUndo_HandleRequest {
                 ReturnValue(0)
             }
             err_buf = Allocate(256)
-            SetByte(err_buf, 0, 0)
+            WRMEM_8(err_buf, 0, 0)
             content = 0
             IfCondition EqualTo(StringCompare(op, "list"), 0) ThenBlock: {
                 content = CCUndo_DoList(err_buf)
@@ -894,14 +930,14 @@ Function.CCUndo_HandleRequest {
                             }
                         }
                     }
-                    IfCondition And(EqualTo(rdone, 0), EqualTo(GetByte(err_buf, 0), 0)) ThenBlock: {
+                    IfCondition And(EqualTo(rdone, 0), EqualTo(RDMEM_8(err_buf, 0), 0)) ThenBlock: {
                         CCUndo_WriteErr(err_buf, "nothing to redo")
                         content = 0
                     }
                 }
             }
             IfCondition EqualTo(content, 0) ThenBlock: {
-                IfCondition EqualTo(GetByte(err_buf, 0), 0) ThenBlock: {
+                IfCondition EqualTo(RDMEM_8(err_buf, 0), 0) ThenBlock: {
                     CCUndo_SendError(client_fd, id, "unknown op: use undo, redo, list, status, or clear")
                 } ElseBlock: {
                     CCUndo_SendError(client_fd, id, err_buf)
@@ -948,6 +984,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCUndo_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

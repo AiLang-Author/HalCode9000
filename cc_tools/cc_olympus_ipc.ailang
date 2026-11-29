@@ -47,6 +47,29 @@ FixedPool.CCOlyState {
     "running":   Initialize=1,  CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // ENVP FROM /proc/self/environ
 // =============================================================================
@@ -55,7 +78,7 @@ Function.CCOly_GetEnvp {
     Input: env_data_out: Address
     Output: Address
     Body: {
-        StoreValue(env_data_out, 0)
+        WRMEM_64(env_data_out, 0)
         fd = SystemCall(CCOlySys.SYS_OPEN, "/proc/self/environ", 0, 0, 0, 0)
         IfCondition LessThan(fd, 0) ThenBlock: { ReturnValue(0) }
         env_data = Allocate(65536)
@@ -71,19 +94,19 @@ Function.CCOly_GetEnvp {
         WhileLoop LessThan(pos, n) {
             start = pos
             WhileLoop LessThan(pos, n) {
-                IfCondition EqualTo(GetByte(env_data, pos), 0) ThenBlock: {
+                IfCondition EqualTo(RDMEM_8(env_data, pos), 0) ThenBlock: {
                     pos = Add(pos, 1)
                     BreakLoop
                 }
                 pos = Add(pos, 1)
             }
             IfCondition GreaterThan(pos, Add(start, 1)) ThenBlock: {
-                StoreValue(Add(envp, Multiply(idx, 8)), Add(env_data, start))
+                WRMEM_64(envp, Multiply(idx, 8), Add(env_data, start))
                 idx = Add(idx, 1)
             }
         }
-        StoreValue(Add(envp, Multiply(idx, 8)), 0)
-        StoreValue(env_data_out, env_data)
+        WRMEM_64(envp, Multiply(idx, 8), 0)
+        WRMEM_64(env_data_out, env_data)
         ReturnValue(envp)
     }
 }
@@ -99,15 +122,15 @@ Function.CCOly_RunShell {
         deadline = Add(SystemCall(CCOlySys.SYS_TIME, 0, 0, 0, 0, 0), CCOlySys.TIMEOUT_S)
 
         argv = Allocate(32)
-        StoreValue(Add(argv, 0),  "/bin/sh")
-        StoreValue(Add(argv, 8),  "-c")
-        StoreValue(Add(argv, 16), cmd)
-        StoreValue(Add(argv, 24), 0)
+        WRMEM_64(argv, 0, "/bin/sh")
+        WRMEM_64(argv, 8, "-c")
+        WRMEM_64(argv, 16, cmd)
+        WRMEM_64(argv, 24, 0)
 
         env_data_holder = Allocate(8)
-        StoreValue(env_data_holder, 0)
+        WRMEM_64(env_data_holder, 0)
         envp     = CCOly_GetEnvp(env_data_holder)
-        env_data = Dereference(env_data_holder)
+        env_data = RDMEM_64(env_data_holder)
         Deallocate(env_data_holder, 8)
 
         pf = Allocate(8)
@@ -118,8 +141,8 @@ Function.CCOly_RunShell {
             IfCondition NotEqual(env_data, 0) ThenBlock: { Deallocate(env_data, 65536) }
             ReturnValue(0)
         }
-        pipe_r = Dereference(pf, "dword")
-        pipe_w = Dereference(Add(pf, 4), "dword")
+        pipe_r = RDMEM_32(pf)
+        pipe_w = RDMEM_32(pf, 4)
         Deallocate(pf, 8)
 
         pid = SystemCall(CCOlySys.SYS_FORK, 0, 0, 0, 0, 0)
@@ -159,9 +182,9 @@ Function.CCOly_RunShell {
             IfCondition LessEqual(free_room, 0) ThenBlock: { BreakLoop }
             remain_ms = Multiply(Subtract(deadline, now), 1000)
             IfCondition GreaterThan(remain_ms, 1000) ThenBlock: { remain_ms = 1000 }
-            StoreValue(pfd, pipe_r, "dword")
-            SetByte(pfd, 4, CCOlySys.POLLIN)
-            SetByte(pfd, 5, 0)  SetByte(pfd, 6, 0)  SetByte(pfd, 7, 0)
+            WRMEM_32(pfd, pipe_r)
+            WRMEM_8(pfd, 4, CCOlySys.POLLIN)
+            WRMEM_8(pfd, 5, 0)  WRMEM_8(pfd, 6, 0)  WRMEM_8(pfd, 7, 0)
             poll_r = SystemCall(CCOlySys.SYS_POLL, pfd, 1, remain_ms, 0, 0)
             IfCondition LessThan(poll_r, 0) ThenBlock: { BreakLoop }
             IfCondition GreaterThan(poll_r, 0) ThenBlock: {
@@ -171,7 +194,7 @@ Function.CCOly_RunShell {
                 IfCondition LessEqual(n, 0) ThenBlock: { BreakLoop }
                 i = 0
                 WhileLoop LessThan(i, n) {
-                    SetByte(out, Add(body_off, Add(used, i)), GetByte(chunk, i))
+                    WRMEM_8(out, Add(body_off, Add(used, i)), RDMEM_8(chunk, i))
                     i = Add(i, 1)
                 }
                 used = Add(used, n)
@@ -190,25 +213,25 @@ Function.CCOly_RunShell {
             IfCondition GreaterThan(nlen, avail) ThenBlock: { nlen = avail }
             k = 0
             WhileLoop LessThan(k, nlen) {
-                SetByte(out, Add(body_off, Add(used, k)), GetByte(note, k))
+                WRMEM_8(out, Add(body_off, Add(used, k)), RDMEM_8(note, k))
                 k = Add(k, 1)
             }
             used = Add(used, nlen)
         }
 
         status_buf = Allocate(8)
-        StoreValue(status_buf, 0)
+        WRMEM_64(status_buf, 0)
         raw_status = 0
         wi = 0
         WhileLoop LessThan(wi, 10) {
             wr = SystemCall(CCOlySys.SYS_WAIT4, pid, status_buf, CCOlySys.WNOHANG, 0, 0)
             IfCondition NotEqual(wr, 0) ThenBlock: {
-                raw_status = Dereference(status_buf, "dword")
+                raw_status = RDMEM_32(status_buf)
                 wi = 10
             } ElseBlock: {
                 ts = Allocate(16)
-                StoreValue(ts, 0)
-                StoreValue(Add(ts, 8), 100000000)
+                WRMEM_64(ts, 0)
+                WRMEM_64(ts, 8, 100000000)
                 SystemCall(35, ts, 0, 0, 0, 0)
                 Deallocate(ts, 16)
                 wi = Add(wi, 1)
@@ -222,32 +245,32 @@ Function.CCOly_RunShell {
         plen = StringLength(prefix_str)
         pi2  = 0
         WhileLoop LessThan(pi2, plen) {
-            SetByte(prefix_buf, pi2, GetByte(prefix_str, pi2))
+            WRMEM_8(prefix_buf, pi2, RDMEM_8(prefix_str, pi2))
             pi2 = Add(pi2, 1)
         }
         digits = NumberToString(exit_code)
         dlen   = StringLength(digits)
         di     = 0
         WhileLoop LessThan(di, dlen) {
-            SetByte(prefix_buf, Add(plen, di), GetByte(digits, di))
+            WRMEM_8(prefix_buf, Add(plen, di), RDMEM_8(digits, di))
             di = Add(di, 1)
         }
-        SetByte(prefix_buf, Add(plen, dlen), 10)
+        WRMEM_8(prefix_buf, Add(plen, dlen), 10)
         prefix_total = Add(plen, Add(dlen, 1))
 
         final_len = Add(prefix_total, used)
         final     = Allocate(Add(final_len, 1))
         k2 = 0
         WhileLoop LessThan(k2, prefix_total) {
-            SetByte(final, k2, GetByte(prefix_buf, k2))
+            WRMEM_8(final, k2, RDMEM_8(prefix_buf, k2))
             k2 = Add(k2, 1)
         }
         m = 0
         WhileLoop LessThan(m, used) {
-            SetByte(final, Add(prefix_total, m), GetByte(out, Add(body_off, m)))
+            WRMEM_8(final, Add(prefix_total, m), RDMEM_8(out, Add(body_off, m)))
             m = Add(m, 1)
         }
-        SetByte(final, final_len, 0)
+        WRMEM_8(final, final_len, 0)
         Deallocate(prefix_buf, 32)
         Deallocate(out, Add(CCOlyConst.MAX_OUTPUT, 64))
         ReturnValue(final)
@@ -364,7 +387,10 @@ Function.CCOly_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -378,7 +404,10 @@ Function.CCOly_SendResult {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 1)
         IfCondition NotEqual(content, 0) ThenBlock: { JSON.SetString(resp, "content", content) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -391,7 +420,10 @@ Function.CCOly_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -492,6 +524,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCOly_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

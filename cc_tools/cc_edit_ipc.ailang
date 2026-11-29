@@ -46,6 +46,29 @@ FixedPool.CCEditUndo {
     "JOURNAL_DIR": Initialize=0, CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // UNDO JOURNAL (record before-image before modifying a file)
 // =============================================================================
@@ -65,25 +88,25 @@ Function.CCEdit_UndoGetHome {
         }
         i = 0
         WhileLoop LessThan(i, n) {
-            IfCondition EqualTo(GetByte(buf, i), 72) ThenBlock: {
-                IfCondition EqualTo(GetByte(buf, Add(i, 1)), 79) ThenBlock: {
-                    IfCondition EqualTo(GetByte(buf, Add(i, 2)), 77) ThenBlock: {
-                        IfCondition EqualTo(GetByte(buf, Add(i, 3)), 69) ThenBlock: {
-                            IfCondition EqualTo(GetByte(buf, Add(i, 4)), 61) ThenBlock: {
+            IfCondition EqualTo(RDMEM_8(buf, i), 72) ThenBlock: {
+                IfCondition EqualTo(RDMEM_8(buf, Add(i, 1)), 79) ThenBlock: {
+                    IfCondition EqualTo(RDMEM_8(buf, Add(i, 2)), 77) ThenBlock: {
+                        IfCondition EqualTo(RDMEM_8(buf, Add(i, 3)), 69) ThenBlock: {
+                            IfCondition EqualTo(RDMEM_8(buf, Add(i, 4)), 61) ThenBlock: {
                                 val_start = Add(i, 5)
                                 val_end = val_start
                                 WhileLoop LessThan(val_end, n) {
-                                    IfCondition EqualTo(GetByte(buf, val_end), 0) ThenBlock: { BreakLoop }
+                                    IfCondition EqualTo(RDMEM_8(buf, val_end), 0) ThenBlock: { BreakLoop }
                                     val_end = Add(val_end, 1)
                                 }
                                 val_len = Subtract(val_end, val_start)
                                 out = Allocate(Add(val_len, 1))
                                 k = 0
                                 WhileLoop LessThan(k, val_len) {
-                                    SetByte(out, k, GetByte(buf, Add(val_start, k)))
+                                    WRMEM_8(out, k, RDMEM_8(buf, Add(val_start, k)))
                                     k = Add(k, 1)
                                 }
-                                SetByte(out, val_len, 0)
+                                WRMEM_8(out, val_len, 0)
                                 Deallocate(buf, 8192)
                                 ReturnValue(out)
                             }
@@ -92,7 +115,7 @@ Function.CCEdit_UndoGetHome {
                 }
             }
             WhileLoop LessThan(i, n) {
-                IfCondition EqualTo(GetByte(buf, i), 0) ThenBlock: { BreakLoop }
+                IfCondition EqualTo(RDMEM_8(buf, i), 0) ThenBlock: { BreakLoop }
                 i = Add(i, 1)
             }
             i = Add(i, 1)
@@ -147,7 +170,7 @@ Function.CCEdit_UndoReadHead {
             Deallocate(buf, 32)
             ReturnValue(0)
         }
-        SetByte(buf, n, 0)
+        WRMEM_8(buf, n, 0)
         val = StringToInt(buf)
         Deallocate(buf, 32)
         ReturnValue(val)
@@ -211,7 +234,7 @@ Function.CCEdit_ClearRedo {
             n = SystemCall(CCEditSys.SYS_READ, fd, buf, 31, 0, 0)
             SystemCall(CCEditSys.SYS_CLOSE, fd, 0, 0, 0, 0)
             IfCondition GreaterThan(n, 0) ThenBlock: {
-                SetByte(buf, n, 0)
+                WRMEM_8(buf, n, 0)
                 rhead = StringToInt(buf)
             }
             Deallocate(buf, 32)
@@ -289,7 +312,7 @@ Function.CCEdit_Find {
             match = 1
             j = 0
             WhileLoop LessThan(j, needle_len) {
-                IfCondition NotEqual(GetByte(hay, Add(i, j)), GetByte(needle, j)) ThenBlock: {
+                IfCondition NotEqual(RDMEM_8(hay, Add(i, j)), RDMEM_8(needle, j)) ThenBlock: {
                     match = 0
                     BreakLoop
                 }
@@ -369,7 +392,7 @@ Function.CCEdit_Replace {
                 src_pos = Add(found, needle_len)
             }
         }
-        SetByte(out, dst_pos, 0)
+        WRMEM_8(out, dst_pos, 0)
         ReturnValue(out)
     }
 }
@@ -417,7 +440,7 @@ Function.CCEdit_DoEdit {
 
         stat_buf = Allocate(144)
         SystemCall(CCEditSys.SYS_FSTAT, fd, stat_buf, 0, 0, 0)
-        file_size = Dereference(Add(stat_buf, 48))
+        file_size = RDMEM_64(stat_buf, 48)
         Deallocate(stat_buf, 144)
 
         IfCondition LessEqual(file_size, 0) ThenBlock: { file_size = 0 }
@@ -438,7 +461,7 @@ Function.CCEdit_DoEdit {
                 total = Add(total, n)
             }
         }
-        SetByte(file_buf, total, 0)
+        WRMEM_8(file_buf, total, 0)
         SystemCall(CCEditSys.SYS_CLOSE, fd, 0, 0, 0, 0)
 
         // --- Count and validate ---
@@ -522,6 +545,8 @@ Function.CCEdit_SendError {
         JSON.SetString(resp, "error", error_msg)
         out = JSON.SerializeObject(resp)
         PlatformIPC_SendMsg(client_fd, out)
+        Deallocate(out, Add(StringLength(out), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -537,6 +562,8 @@ Function.CCEdit_SendResult {
         JSON.SetString(resp, "content", content)
         out = JSON.SerializeObject(resp)
         PlatformIPC_SendMsg(client_fd, out)
+        Deallocate(out, Add(StringLength(out), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -553,6 +580,12 @@ Function.CCEdit_SendSchema {
         }
         out = JSON.SerializeObject(resp)
         PlatformIPC_SendMsg(client_fd, out)
+        Deallocate(out, Add(StringLength(out), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -588,7 +621,7 @@ Function.CCEdit_HandleRequest {
                 JSON.Free(parsed)  ReturnValue(0)
             }
             err_buf = Allocate(512)
-            SetByte(err_buf, 0, 0)
+            WRMEM_8(err_buf, 0, 0)
             result = CCEdit_DoEdit(validated, err_buf)
             IfCondition EqualTo(result, 0) ThenBlock: {
                 CCEdit_SendError(client_fd, id, err_buf)
@@ -632,6 +665,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCEdit_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

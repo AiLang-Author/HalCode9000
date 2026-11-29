@@ -121,6 +121,29 @@ FixedPool.Scratch {
     "ready": Initialize=0, CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // RESULT BUFFER
 // =============================================================================
@@ -153,7 +176,7 @@ Function.CCGrep_AppendByte {
     Input: b: Integer
     Body: {
         IfCondition LessThan(CCGrepState.result_pos, CCGrepConst.RESULT_CAP) ThenBlock: {
-            SetByte(CCGrepState.result_buf, CCGrepState.result_pos, b)
+            WRMEM_8(CCGrepState.result_buf, CCGrepState.result_pos, b)
             CCGrepState.result_pos = Add(CCGrepState.result_pos, 1)
         } ElseBlock: {
             CCGrepState.truncated = 1
@@ -170,13 +193,13 @@ Function.CCGrep_AppendUInt {
             n = 0
             val = v
             WhileLoop GreaterThan(val, 0) {
-                SetByte(Scratch.digits, n, Add(48, Modulo(val, 10)))
+                WRMEM_8(Scratch.digits, n, Add(48, Modulo(val, 10)))
                 val = Divide(val, 10)
                 n = Add(n, 1)
             }
             i = Subtract(n, 1)
             WhileLoop GreaterEqual(i, 0) {
-                CCGrep_AppendByte(GetByte(Scratch.digits, i))
+                CCGrep_AppendByte(RDMEM_8(Scratch.digits, i))
                 i = Subtract(i, 1)
             }
         }
@@ -212,8 +235,8 @@ Function.CCGrep_PushRing {
             copy_len = Subtract(CCGrepConst.LINE_SLOT, 1)
         }
         MemoryCopy(slot, line, copy_len)
-        StoreValue(Add(CCGrepCtx.ring_lens, Multiply(slot_idx, 8)), copy_len)
-        StoreValue(Add(CCGrepCtx.ring_nos,  Multiply(slot_idx, 8)), line_no)
+        WRMEM_64(CCGrepCtx.ring_lens, Multiply(slot_idx, 8), copy_len)
+        WRMEM_64(CCGrepCtx.ring_nos, Multiply(slot_idx, 8), line_no)
     }
 }
 
@@ -228,8 +251,8 @@ Function.CCGrep_EmitRing {
             slot_idx = Add(CCGrepCtx.ring_head, i)
             slot_idx = Modulo(slot_idx, wrap)
             slot = Add(CCGrepCtx.ring_slots, Multiply(slot_idx, CCGrepConst.LINE_SLOT))
-            slen = Dereference(Add(CCGrepCtx.ring_lens, Multiply(slot_idx, 8)))
-            sno  = Dereference(Add(CCGrepCtx.ring_nos,  Multiply(slot_idx, 8)))
+            slen = RDMEM_64(CCGrepCtx.ring_lens, Multiply(slot_idx, 8))
+            sno  = RDMEM_64(CCGrepCtx.ring_nos, Multiply(slot_idx, 8))
             IfCondition And(EqualTo(GrepConfig.show_prefix, 1), NotEqual(label, 0)) ThenBlock: {
                 CCGrep_AppendStr(label)
                 CCGrep_AppendByte(45)  // '-'
@@ -304,14 +327,14 @@ Function.BuildBadCharTable {
         table = Allocate(256)
         i = 0
         WhileLoop LessThan(i, 256) {
-            SetByte(table, i, plen)
+            WRMEM_8(table, i, plen)
             i = Add(i, 1)
         }
         i = 0
         last = Subtract(plen, 1)
         WhileLoop LessThan(i, last) {
-            ch = GetByte(pat, i)
-            SetByte(table, ch, Subtract(last, i))
+            ch = RDMEM_8(pat, i)
+            WRMEM_8(table, ch, Subtract(last, i))
             i = Add(i, 1)
         }
         ReturnValue(table)
@@ -329,9 +352,9 @@ Function.SearchBoyerMoore {
         IfCondition GreaterThan(plen, line_len) ThenBlock: { ReturnValue(-1) }
         IfCondition EqualTo(plen, 0) ThenBlock: { ReturnValue(-1) }
         IfCondition EqualTo(plen, 1) ThenBlock: {
-            ReturnValue(MemChr(line, GetByte(pat, 0), line_len))
+            ReturnValue(MemChr(line, RDMEM_8(pat, 0), line_len))
         }
-        first_pat = GetByte(pat, 0)
+        first_pat = RDMEM_8(pat, 0)
         max_start = Subtract(line_len, plen)
         pos = 0
         WhileLoop LessEqual(pos, max_start) {
@@ -343,7 +366,7 @@ Function.SearchBoyerMoore {
             IfCondition EqualTo(MemCompare(Add(line, cand), pat, plen), 0) ThenBlock: {
                 ReturnValue(cand)
             }
-            skip = GetByte(table, GetByte(line, Add(cand, Subtract(plen, 1))))
+            skip = RDMEM_8(table, RDMEM_8(line, Add(cand, Subtract(plen, 1))))
             IfCondition EqualTo(skip, 0) ThenBlock: { skip = 1 }
             pos = Add(cand, skip)
         }
@@ -364,8 +387,8 @@ Function.CompareAt {
         IfCondition EqualTo(GrepConfig.case_insensitive, 1) ThenBlock: {
             i = 0
             WhileLoop LessThan(i, plen) {
-                c = ToLowerByte(GetByte(line, Add(pos, i)))
-                IfCondition NotEqual(c, GetByte(pat_lc, i)) ThenBlock: { ReturnValue(0) }
+                c = ToLowerByte(RDMEM_8(line, Add(pos, i)))
+                IfCondition NotEqual(c, RDMEM_8(pat_lc, i)) ThenBlock: { ReturnValue(0) }
                 i = Add(i, 1)
             }
             ReturnValue(1)
@@ -414,10 +437,10 @@ Function.Match_RegexPrefixBM {
     Input: pi: Integer
     Output: Integer
     Body: {
-        rhandle    = Dereference(Add(Patterns.regex,         Multiply(pi, 8)))
-        rx_pfx     = Dereference(Add(Patterns.rx_prefix,     Multiply(pi, 8)))
-        rx_pfx_len = Dereference(Add(Patterns.rx_prefix_len, Multiply(pi, 8)))
-        rx_pfx_bc  = Dereference(Add(Patterns.rx_prefix_bc,  Multiply(pi, 8)))
+        rhandle    = RDMEM_64(Patterns.regex, Multiply(pi, 8))
+        rx_pfx     = RDMEM_64(Patterns.rx_prefix, Multiply(pi, 8))
+        rx_pfx_len = RDMEM_64(Patterns.rx_prefix_len, Multiply(pi, 8))
+        rx_pfx_bc  = RDMEM_64(Patterns.rx_prefix_bc, Multiply(pi, 8))
         pbm_from = 0
         WhileLoop LessEqual(pbm_from, Subtract(line_len, rx_pfx_len)) {
             hit = SearchBoyerMoore(Add(line, pbm_from), Subtract(line_len, pbm_from),
@@ -425,7 +448,7 @@ Function.Match_RegexPrefixBM {
             IfCondition LessThan(hit, 0) ThenBlock: { BreakLoop }
             cand = Add(pbm_from, hit)
             MemoryCopy(Scratch.rx, line, line_len)
-            SetByte(Scratch.rx, line_len, 0)
+            WRMEM_8(Scratch.rx, line_len, 0)
             m = Regex_Match(rhandle, Scratch.rx, cand)
             IfCondition GreaterEqual(m, 0) ThenBlock: { ReturnValue(1) }
             pbm_from = Add(cand, 1)
@@ -454,7 +477,7 @@ Function.Match_RegexNFA {
     Input: pi: Integer
     Output: Integer
     Body: {
-        rhandle = Dereference(Add(Patterns.regex, Multiply(pi, 8)))
+        rhandle = RDMEM_64(Patterns.regex, Multiply(pi, 8))
         IfCondition EqualTo(rhandle, 0) ThenBlock: { ReturnValue(0) }
         ReturnValue(Regex_Search(rhandle, line, line_len))
     }
@@ -466,16 +489,16 @@ Function.Match_RegexInsensitive {
     Input: pi: Integer
     Output: Integer
     Body: {
-        rhandle    = Dereference(Add(Patterns.regex,         Multiply(pi, 8)))
-        rx_pfx     = Dereference(Add(Patterns.rx_prefix,     Multiply(pi, 8)))
-        rx_pfx_len = Dereference(Add(Patterns.rx_prefix_len, Multiply(pi, 8)))
-        rx_pfx_bc  = Dereference(Add(Patterns.rx_prefix_bc,  Multiply(pi, 8)))
+        rhandle    = RDMEM_64(Patterns.regex, Multiply(pi, 8))
+        rx_pfx     = RDMEM_64(Patterns.rx_prefix, Multiply(pi, 8))
+        rx_pfx_len = RDMEM_64(Patterns.rx_prefix_len, Multiply(pi, 8))
+        rx_pfx_bc  = RDMEM_64(Patterns.rx_prefix_bc, Multiply(pi, 8))
         si = 0
         WhileLoop LessThan(si, line_len) {
-            SetByte(Scratch.rx_lc, si, ToLowerByte(GetByte(line, si)))
+            WRMEM_8(Scratch.rx_lc, si, ToLowerByte(RDMEM_8(line, si)))
             si = Add(si, 1)
         }
-        SetByte(Scratch.rx_lc, line_len, 0)
+        WRMEM_8(Scratch.rx_lc, line_len, 0)
         IfCondition EqualTo(rhandle, 0) ThenBlock: { ReturnValue(0) }
         ReturnValue(RegexLineSearch(rhandle, Scratch.rx_lc, line_len, rx_pfx, rx_pfx_len, rx_pfx_bc))
     }
@@ -487,9 +510,9 @@ Function.Match_LiteralBM {
     Input: pi: Integer
     Output: Integer
     Body: {
-        pat    = Dereference(Add(Patterns.ptrs,      Multiply(pi, 8)))
-        plen   = Dereference(Add(Patterns.lens,      Multiply(pi, 8)))
-        bc_tbl = Dereference(Add(Patterns.bc_tables, Multiply(pi, 8)))
+        pat    = RDMEM_64(Patterns.ptrs, Multiply(pi, 8))
+        plen   = RDMEM_64(Patterns.lens, Multiply(pi, 8))
+        bc_tbl = RDMEM_64(Patterns.bc_tables, Multiply(pi, 8))
         search_from = 0
         WhileLoop LessEqual(search_from, Subtract(line_len, plen)) {
             found = SearchBoyerMoore(Add(line, search_from), Subtract(line_len, search_from),
@@ -507,9 +530,9 @@ Function.Match_LiteralInsensitive {
     Input: pi: Integer
     Output: Integer
     Body: {
-        pat    = Dereference(Add(Patterns.ptrs,    Multiply(pi, 8)))
-        pat_lc = Dereference(Add(Patterns.lc_ptrs, Multiply(pi, 8)))
-        plen   = Dereference(Add(Patterns.lens,    Multiply(pi, 8)))
+        pat    = RDMEM_64(Patterns.ptrs, Multiply(pi, 8))
+        pat_lc = RDMEM_64(Patterns.lc_ptrs, Multiply(pi, 8))
+        plen   = RDMEM_64(Patterns.lens, Multiply(pi, 8))
         pos = 0
         WhileLoop LessEqual(pos, Subtract(line_len, plen)) {
             IfCondition EqualTo(CompareAt(line, line_len, pos, pat, pat_lc, plen), 1) ThenBlock: {
@@ -527,9 +550,9 @@ Function.Match_WholeLine {
     Input: pi: Integer
     Output: Integer
     Body: {
-        pat    = Dereference(Add(Patterns.ptrs,    Multiply(pi, 8)))
-        pat_lc = Dereference(Add(Patterns.lc_ptrs, Multiply(pi, 8)))
-        plen   = Dereference(Add(Patterns.lens,    Multiply(pi, 8)))
+        pat    = RDMEM_64(Patterns.ptrs, Multiply(pi, 8))
+        pat_lc = RDMEM_64(Patterns.lc_ptrs, Multiply(pi, 8))
+        plen   = RDMEM_64(Patterns.lens, Multiply(pi, 8))
         IfCondition EqualTo(plen, line_len) ThenBlock: {
             ReturnValue(CompareAt(line, line_len, 0, pat, pat_lc, plen))
         }
@@ -543,20 +566,20 @@ Function.Match_WordMatch {
     Input: pi: Integer
     Output: Integer
     Body: {
-        pat    = Dereference(Add(Patterns.ptrs,    Multiply(pi, 8)))
-        pat_lc = Dereference(Add(Patterns.lc_ptrs, Multiply(pi, 8)))
-        plen   = Dereference(Add(Patterns.lens,    Multiply(pi, 8)))
+        pat    = RDMEM_64(Patterns.ptrs, Multiply(pi, 8))
+        pat_lc = RDMEM_64(Patterns.lc_ptrs, Multiply(pi, 8))
+        plen   = RDMEM_64(Patterns.lens, Multiply(pi, 8))
         pos = 0
         WhileLoop LessEqual(pos, Subtract(line_len, plen)) {
             IfCondition EqualTo(CompareAt(line, line_len, pos, pat, pat_lc, plen), 1) ThenBlock: {
                 left_ok = EqualTo(pos, 0)
                 IfCondition EqualTo(left_ok, 0) ThenBlock: {
-                    left_ok = EqualTo(IsWordChar(GetByte(line, Subtract(pos, 1))), 0)
+                    left_ok = EqualTo(IsWordChar(RDMEM_8(line, Subtract(pos, 1))), 0)
                 }
                 end_pos = Add(pos, plen)
                 right_ok = GreaterEqual(end_pos, line_len)
                 IfCondition EqualTo(right_ok, 0) ThenBlock: {
-                    right_ok = EqualTo(IsWordChar(GetByte(line, end_pos)), 0)
+                    right_ok = EqualTo(IsWordChar(RDMEM_8(line, end_pos)), 0)
                 }
                 IfCondition And(EqualTo(left_ok, 1), EqualTo(right_ok, 1)) ThenBlock: { ReturnValue(1) }
             }
@@ -575,7 +598,7 @@ Function.LineMatches {
         IfCondition LessEqual(pcount, 0) ThenBlock: { ReturnValue(0) }
         pi = 0
         WhileLoop LessThan(pi, pcount) {
-            strat = Dereference(Add(Patterns.strategy, Multiply(pi, 8)))
+            strat = RDMEM_64(Patterns.strategy, Multiply(pi, 8))
             hit = 0
             Branch strat {
                 Case 0: { hit = 1 }
@@ -603,36 +626,36 @@ Function.CCGrep_FreePatterns {
     Body: {
         i = 0
         WhileLoop LessThan(i, Patterns.count) {
-            p = Dereference(Add(Patterns.ptrs, Multiply(i, 8)))
-            plen = Dereference(Add(Patterns.lens, Multiply(i, 8)))
+            p = RDMEM_64(Patterns.ptrs, Multiply(i, 8))
+            plen = RDMEM_64(Patterns.lens, Multiply(i, 8))
             IfCondition NotEqual(p, 0) ThenBlock: {
                 Deallocate(p, Add(plen, 1))
-                StoreValue(Add(Patterns.ptrs, Multiply(i, 8)), 0)
+                WRMEM_64(Patterns.ptrs, Multiply(i, 8), 0)
             }
-            l = Dereference(Add(Patterns.lc_ptrs, Multiply(i, 8)))
+            l = RDMEM_64(Patterns.lc_ptrs, Multiply(i, 8))
             IfCondition NotEqual(l, 0) ThenBlock: {
                 Deallocate(l, Add(plen, 1))
-                StoreValue(Add(Patterns.lc_ptrs, Multiply(i, 8)), 0)
+                WRMEM_64(Patterns.lc_ptrs, Multiply(i, 8), 0)
             }
-            r = Dereference(Add(Patterns.regex, Multiply(i, 8)))
+            r = RDMEM_64(Patterns.regex, Multiply(i, 8))
             IfCondition NotEqual(r, 0) ThenBlock: {
                 Regex_Free(r)
-                StoreValue(Add(Patterns.regex, Multiply(i, 8)), 0)
+                WRMEM_64(Patterns.regex, Multiply(i, 8), 0)
             }
-            b = Dereference(Add(Patterns.bc_tables, Multiply(i, 8)))
+            b = RDMEM_64(Patterns.bc_tables, Multiply(i, 8))
             IfCondition NotEqual(b, 0) ThenBlock: {
                 Deallocate(b, 256)
-                StoreValue(Add(Patterns.bc_tables, Multiply(i, 8)), 0)
+                WRMEM_64(Patterns.bc_tables, Multiply(i, 8), 0)
             }
-            pfx = Dereference(Add(Patterns.rx_prefix, Multiply(i, 8)))
+            pfx = RDMEM_64(Patterns.rx_prefix, Multiply(i, 8))
             IfCondition NotEqual(pfx, 0) ThenBlock: {
                 Deallocate(pfx, 32)
-                StoreValue(Add(Patterns.rx_prefix, Multiply(i, 8)), 0)
+                WRMEM_64(Patterns.rx_prefix, Multiply(i, 8), 0)
             }
-            pbc = Dereference(Add(Patterns.rx_prefix_bc, Multiply(i, 8)))
+            pbc = RDMEM_64(Patterns.rx_prefix_bc, Multiply(i, 8))
             IfCondition NotEqual(pbc, 0) ThenBlock: {
                 Deallocate(pbc, 256)
-                StoreValue(Add(Patterns.rx_prefix_bc, Multiply(i, 8)), 0)
+                WRMEM_64(Patterns.rx_prefix_bc, Multiply(i, 8), 0)
             }
             i = Add(i, 1)
         }
@@ -667,17 +690,17 @@ Function.CCGrep_AddPattern {
         lc  = Allocate(Add(plen, 1))
         i = 0
         WhileLoop LessThan(i, plen) {
-            c = GetByte(str, i)
-            SetByte(own, i, c)
-            SetByte(lc, i, ToLowerByte(c))
+            c = RDMEM_8(str, i)
+            WRMEM_8(own, i, c)
+            WRMEM_8(lc, i, ToLowerByte(c))
             i = Add(i, 1)
         }
-        SetByte(own, plen, 0)
-        SetByte(lc, plen, 0)
-        StoreValue(Add(Patterns.ptrs,    Multiply(n, 8)), own)
-        StoreValue(Add(Patterns.lc_ptrs, Multiply(n, 8)), lc)
-        StoreValue(Add(Patterns.lens,    Multiply(n, 8)), plen)
-        StoreValue(Add(Patterns.regex,   Multiply(n, 8)), 0)
+        WRMEM_8(own, plen, 0)
+        WRMEM_8(lc, plen, 0)
+        WRMEM_64(Patterns.ptrs, Multiply(n, 8), own)
+        WRMEM_64(Patterns.lc_ptrs, Multiply(n, 8), lc)
+        WRMEM_64(Patterns.lens, Multiply(n, 8), plen)
+        WRMEM_64(Patterns.regex, Multiply(n, 8), 0)
         Patterns.count = Add(n, 1)
         IfCondition GreaterThan(plen, Patterns.longest) ThenBlock: { Patterns.longest = plen }
     }
@@ -689,20 +712,20 @@ Function.CCGrep_CompilePatterns {
             i = 0
             WhileLoop LessThan(i, Patterns.count) {
                 IfCondition EqualTo(GrepConfig.case_insensitive, 1) ThenBlock: {
-                    pat = Dereference(Add(Patterns.lc_ptrs, Multiply(i, 8)))
+                    pat = RDMEM_64(Patterns.lc_ptrs, Multiply(i, 8))
                 } ElseBlock: {
-                    pat = Dereference(Add(Patterns.ptrs, Multiply(i, 8)))
+                    pat = RDMEM_64(Patterns.ptrs, Multiply(i, 8))
                 }
                 handle = Regex_Compile(pat, 0)
-                StoreValue(Add(Patterns.regex, Multiply(i, 8)), handle)
+                WRMEM_64(Patterns.regex, Multiply(i, 8), handle)
                 IfCondition NotEqual(handle, 0) ThenBlock: {
                     prefix_buf = Allocate(32)
                     prefix_len = Regex_GetPrefix(handle, prefix_buf, 32)
-                    StoreValue(Add(Patterns.rx_prefix,     Multiply(i, 8)), prefix_buf)
-                    StoreValue(Add(Patterns.rx_prefix_len, Multiply(i, 8)), prefix_len)
+                    WRMEM_64(Patterns.rx_prefix, Multiply(i, 8), prefix_buf)
+                    WRMEM_64(Patterns.rx_prefix_len, Multiply(i, 8), prefix_len)
                     IfCondition GreaterEqual(prefix_len, 2) ThenBlock: {
                         tbl = BuildBadCharTable(prefix_buf, prefix_len)
-                        StoreValue(Add(Patterns.rx_prefix_bc, Multiply(i, 8)), tbl)
+                        WRMEM_64(Patterns.rx_prefix_bc, Multiply(i, 8), tbl)
                     }
                 }
                 i = Add(i, 1)
@@ -710,24 +733,24 @@ Function.CCGrep_CompilePatterns {
         }
         bi = 0
         WhileLoop LessThan(bi, Patterns.count) {
-            pat  = Dereference(Add(Patterns.ptrs, Multiply(bi, 8)))
-            plen = Dereference(Add(Patterns.lens, Multiply(bi, 8)))
+            pat  = RDMEM_64(Patterns.ptrs, Multiply(bi, 8))
+            plen = RDMEM_64(Patterns.lens, Multiply(bi, 8))
             IfCondition GreaterThan(plen, 0) ThenBlock: {
                 tbl = BuildBadCharTable(pat, plen)
-                StoreValue(Add(Patterns.bc_tables, Multiply(bi, 8)), tbl)
+                WRMEM_64(Patterns.bc_tables, Multiply(bi, 8), tbl)
             }
             bi = Add(bi, 1)
         }
         Patterns.dfa_ok = 0
         IfCondition EqualTo(Patterns.count, 1) ThenBlock: {
-            h = Dereference(Patterns.regex)
+            h = RDMEM_64(Patterns.regex)
             IfCondition NotEqual(h, 0) ThenBlock: { Patterns.dfa_ok = Regex_DFAInit(h) }
         }
         si = 0
         WhileLoop LessThan(si, Patterns.count) {
-            s_plen   = Dereference(Add(Patterns.lens,          Multiply(si, 8)))
-            s_rhand  = Dereference(Add(Patterns.regex,         Multiply(si, 8)))
-            s_pfxlen = Dereference(Add(Patterns.rx_prefix_len, Multiply(si, 8)))
+            s_plen   = RDMEM_64(Patterns.lens, Multiply(si, 8))
+            s_rhand  = RDMEM_64(Patterns.regex, Multiply(si, 8))
+            s_pfxlen = RDMEM_64(Patterns.rx_prefix_len, Multiply(si, 8))
             strat = STRATEGY.LITERAL_BM
             IfCondition EqualTo(s_plen, 0) ThenBlock: {
                 strat = STRATEGY.EMPTY
@@ -760,7 +783,7 @@ Function.CCGrep_CompilePatterns {
                     }
                 }
             }
-            StoreValue(Add(Patterns.strategy, Multiply(si, 8)), strat)
+            WRMEM_64(Patterns.strategy, Multiply(si, 8), strat)
             si = Add(si, 1)
         }
     }
@@ -847,7 +870,7 @@ Function.CCGrep_ProcessStream {
                                         GreaterThan(Add(GrepConfig.before_ctx, GrepConfig.after_ctx), 0)) ThenBlock: {
                             first_grp = line_no
                             IfCondition GreaterThan(CCGrepCtx.ring_count, 0) ThenBlock: {
-                                first_grp = Dereference(Add(CCGrepCtx.ring_nos, Multiply(CCGrepCtx.ring_head, 8)))
+                                first_grp = RDMEM_64(CCGrepCtx.ring_nos, Multiply(CCGrepCtx.ring_head, 8))
                             }
                             IfCondition GreaterThan(first_grp, Add(CCGrepCtx.prev_end, 1)) ThenBlock: {
                                 CCGrep_AppendStr("--\n")
@@ -923,7 +946,7 @@ Function.CCGrep_GlobMatch {
         plen = StringLength(pat)
         nlen = StringLength(name)
         // *suffix (most common: *.ailang)
-        IfCondition EqualTo(GetByte(pat, 0), 42) ThenBlock: {
+        IfCondition EqualTo(RDMEM_8(pat, 0), 42) ThenBlock: {
             suf_len = Subtract(plen, 1)
             IfCondition EqualTo(suf_len, 0) ThenBlock: { ReturnValue(1) }  // bare * = match all
             IfCondition LessThan(nlen, suf_len) ThenBlock: { ReturnValue(0) }
@@ -959,21 +982,21 @@ Function.CCGrep_ProcessDir {
             WhileLoop LessThan(pos, n) {
                 IfCondition GreaterThan(CCGrepState.truncated, 0) ThenBlock: { BreakLoop }
                 entry  = Add(dirbuf, pos)
-                reclen = Add(GetByte(entry, 16), Multiply(GetByte(entry, 17), 256))
+                reclen = Add(RDMEM_8(entry, 16), Multiply(RDMEM_8(entry, 17), 256))
                 IfCondition EqualTo(reclen, 0) ThenBlock: { BreakLoop }
-                dtype  = GetByte(entry, 18)
+                dtype  = RDMEM_8(entry, 18)
                 dname  = Add(entry, 19)
-                d0 = GetByte(dname, 0)
-                d1 = GetByte(dname, 1)
+                d0 = RDMEM_8(dname, 0)
+                d1 = RDMEM_8(dname, 1)
                 skip = 0
                 IfCondition EqualTo(d0, 46) ThenBlock: { skip = 1 }
                 IfCondition EqualTo(StringCompare(dname, "__pycache__"), 0) ThenBlock: { skip = 1 }
                 IfCondition EqualTo(skip, 0) ThenBlock: {
                     dname_len = StringLength(dname)
                     MemoryCopy(child_buf, path, path_len)
-                    SetByte(child_buf, path_len, 47)
+                    WRMEM_8(child_buf, path_len, 47)
                     MemoryCopy(Add(child_buf, Add(path_len, 1)), dname, dname_len)
-                    SetByte(child_buf, Add(Add(path_len, 1), dname_len), 0)
+                    WRMEM_8(child_buf, Add(Add(path_len, 1), dname_len), 0)
 
                     IfCondition EqualTo(dtype, CCGrepSys.DT_DIR) ThenBlock: {
                         CCGrep_ProcessDir(child_buf, Add(depth, 1))
@@ -1045,7 +1068,10 @@ Function.CCGrep_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -1061,7 +1087,10 @@ Function.CCGrep_SendResult {
         JSON.SetBool(resp, "ok", 1)
         JSON.SetString(resp, "content", content)
         IfCondition EqualTo(truncated, 1) ThenBlock: { JSON.SetBool(resp, "truncated", 1) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -1074,7 +1103,14 @@ Function.CCGrep_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -1199,7 +1235,7 @@ Function.CCGrep_HandleRequest {
                     bname = path
                     si = Subtract(path_len, 1)
                     WhileLoop GreaterEqual(si, 0) {
-                        IfCondition EqualTo(GetByte(path, si), 47) ThenBlock: {
+                        IfCondition EqualTo(RDMEM_8(path, si), 47) ThenBlock: {
                             bname = Add(path, Add(si, 1))
                             BreakLoop
                         }
@@ -1223,7 +1259,7 @@ Function.CCGrep_HandleRequest {
             }
 
             // NUL-terminate result — always safe: allocated RESULT_CAP+1 bytes
-            SetByte(CCGrepState.result_buf, CCGrepState.result_pos, 0)
+            WRMEM_8(CCGrepState.result_buf, CCGrepState.result_pos, 0)
 
             content = CCGrepState.result_buf
             IfCondition EqualTo(CCGrepState.match_count, 0) ThenBlock: { content = "(no matches)" }
@@ -1278,6 +1314,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCGrep_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

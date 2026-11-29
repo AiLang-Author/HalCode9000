@@ -54,6 +54,29 @@ FixedPool.CCAilangState {
     "last_exit":  Initialize=0,  CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // OUTPUT PARSING
 // =============================================================================
@@ -74,8 +97,8 @@ Function.CCAlg_ScanIntAfter {
             match = 1
             j = 0
             WhileLoop LessThan(j, nlen) {
-                bc = GetByte(buf, Add(i, j))
-                nc = GetByte(needle, j)
+                bc = RDMEM_8(buf, Add(i, j))
+                nc = RDMEM_8(needle, j)
                 IfCondition NotEqual(bc, nc) ThenBlock: {
                     match = 0
                     BreakLoop
@@ -85,13 +108,13 @@ Function.CCAlg_ScanIntAfter {
             IfCondition EqualTo(match, 1) ThenBlock: {
                 pos = Add(i, nlen)
                 WhileLoop LessThan(pos, len) {
-                    IfCondition NotEqual(GetByte(buf, pos), 32) ThenBlock: { BreakLoop }
+                    IfCondition NotEqual(RDMEM_8(buf, pos), 32) ThenBlock: { BreakLoop }
                     pos = Add(pos, 1)
                 }
                 num = 0
                 has_digit = 0
                 WhileLoop LessThan(pos, len) {
-                    c = GetByte(buf, pos)
+                    c = RDMEM_8(buf, pos)
                     IfCondition LessThan(c, 48) ThenBlock: { BreakLoop }
                     IfCondition GreaterThan(c, 57) ThenBlock: { BreakLoop }
                     num = Add(Multiply(num, 10), Subtract(c, 48))
@@ -126,8 +149,8 @@ Function.CCAlg_Run {
             Deallocate(pf, 8)
             ReturnValue(-1)
         }
-        pipe_r = Dereference(pf, "dword")
-        pipe_w = Dereference(Add(pf, 4), "dword")
+        pipe_r = RDMEM_32(pf)
+        pipe_w = RDMEM_32(pf, 4)
         Deallocate(pf, 8)
 
         pid = SystemCall(CCAilangSys.SYS_FORK, 0, 0, 0, 0, 0)
@@ -161,27 +184,27 @@ Function.CCAlg_Run {
             IfCondition LessEqual(n, 0) ThenBlock: { BreakLoop }
             used = Add(used, n)
         }
-        SetByte(buf, used, 0)
+        WRMEM_8(buf, used, 0)
         SystemCall(CCAilangSys.SYS_CLOSE, pipe_r, 0, 0, 0, 0)
 
         // Reap child. 600 x 100ms = 60s, then SIGKILL so a stuck
         // analyzer cannot be reported as exit 0 and leaked.
         status_buf = Allocate(8)
-        StoreValue(status_buf, 0)
+        WRMEM_64(status_buf, 0)
         raw_status = 0
         reaped = 0
         wi = 0
         WhileLoop LessThan(wi, 600) {
             wr = SystemCall(CCAilangSys.SYS_WAIT4, pid, status_buf, CCAilangSys.WNOHANG, 0, 0)
             IfCondition GreaterThan(wr, 0) ThenBlock: {
-                raw_status = Dereference(status_buf, "dword")
+                raw_status = RDMEM_32(status_buf)
                 reaped = 1
                 BreakLoop
             }
             IfCondition LessThan(wr, 0) ThenBlock: { BreakLoop }
             ts = Allocate(16)
-            StoreValue(ts, 0)
-            StoreValue(Add(ts, 8), 100000000)
+            WRMEM_64(ts, 0)
+            WRMEM_64(ts, 8, 100000000)
             SystemCall(CCAilangSys.SYS_NANOSLEEP, ts, 0, 0, 0, 0)
             Deallocate(ts, 16)
             wi = Add(wi, 1)
@@ -189,7 +212,7 @@ Function.CCAlg_Run {
         IfCondition EqualTo(reaped, 0) ThenBlock: {
             SystemCall(CCAilangSys.SYS_KILL, pid, 9, 0, 0, 0)
             SystemCall(CCAilangSys.SYS_WAIT4, pid, status_buf, 0, 0, 0)
-            raw_status = Dereference(status_buf, "dword")
+            raw_status = RDMEM_32(status_buf)
         }
         Deallocate(status_buf, 8)
         CCAilangState.last_exit = BitwiseAnd(RightShift(raw_status, 8), 255)
@@ -235,6 +258,7 @@ Function.CCAlg_SendError {
         JSON.SetString(resp, "error", msg)
         wire = JSON.SerializeObject(resp)
         PlatformIPC_SendMsg(client_fd, wire)
+        Ipc_FreeShallow(resp)
         CCAlg_FreeStr(wire)
     }
 }
@@ -271,6 +295,7 @@ Function.CCAlg_SendResult {
         }
         wire = JSON.SerializeObject(resp)
         PlatformIPC_SendMsg(client_fd, wire)
+        Ipc_FreeShallow(resp)
         CCAlg_FreeStr(wire)
     }
 }
@@ -286,6 +311,11 @@ Function.CCAlg_SendSchema {
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
         wire = JSON.SerializeObject(resp)
         PlatformIPC_SendMsg(client_fd, wire)
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
         CCAlg_FreeStr(wire)
     }
 }
@@ -342,10 +372,10 @@ Function.CCAlg_HandleRequest {
                     JSON.Free(parsed)  ReturnValue(0)
                 }
                 argv = Allocate(32)
-                StoreValue(argv,         CCAilangConst.COMPILER)
-                StoreValue(Add(argv, 8), source)
-                StoreValue(Add(argv, 16), output)
-                StoreValue(Add(argv, 24), 0)
+                WRMEM_64(argv, CCAilangConst.COMPILER)
+                WRMEM_64(argv, 8, source)
+                WRMEM_64(argv, 16, output)
+                WRMEM_64(argv, 24, 0)
                 used = CCAlg_Run(CCAilangConst.COMPILER, argv)
                 Deallocate(argv, 32)
                 IfCondition LessThan(used, 0) ThenBlock: {
@@ -364,9 +394,9 @@ Function.CCAlg_HandleRequest {
             // --- op=analyze ---
             IfCondition EqualTo(StringCompare(op, "analyze"), 0) ThenBlock: {
                 argv = Allocate(24)
-                StoreValue(argv,         CCAilangConst.ANALYZER)
-                StoreValue(Add(argv, 8), source)
-                StoreValue(Add(argv, 16), 0)
+                WRMEM_64(argv, CCAilangConst.ANALYZER)
+                WRMEM_64(argv, 8, source)
+                WRMEM_64(argv, 16, 0)
                 used = CCAlg_Run(CCAilangConst.ANALYZER, argv)
                 Deallocate(argv, 24)
                 IfCondition LessThan(used, 0) ThenBlock: {

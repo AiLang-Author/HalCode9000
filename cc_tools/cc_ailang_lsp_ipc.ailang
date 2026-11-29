@@ -73,6 +73,29 @@ FixedPool.LSP {
     "ast":        Initialize=0, CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // FILE I/O
 // =============================================================================
@@ -139,7 +162,7 @@ Function.LSP_LoadFile {
             ReturnValue(0)
         }
         
-        SetByte(buffer, bytes_read, 0)
+        WRMEM_8(buffer, bytes_read, 0)
         LSP.source = buffer
         LSP.source_len = bytes_read
         ReturnValue(1)
@@ -453,7 +476,7 @@ Function.LSP_FindLineForMessage {
         first_colon = -1
         idx = 0
         WhileLoop LessThan(idx, msg_len) {
-            ch = GetByte(msg, idx)
+            ch = RDMEM_8(msg, idx)
             IfCondition EqualTo(ch, 58) ThenBlock: {
                 first_colon = idx
                 idx = msg_len
@@ -467,7 +490,7 @@ Function.LSP_FindLineForMessage {
             has_digits = 0
             d = num_start
             WhileLoop LessThan(d, msg_len) {
-                digit = GetByte(msg, d)
+                digit = RDMEM_8(msg, d)
                 IfCondition And(GreaterEqual(digit, 48), LessEqual(digit, 57)) ThenBlock: {
                     line_num = Add(Multiply(line_num, 10), Subtract(digit, 48))
                     has_digits = 1
@@ -485,13 +508,13 @@ Function.LSP_FindLineForMessage {
         sym_count = Array.Size(sym_array)
         pos = 0
         WhileLoop LessThan(pos, msg_len) {
-            ch = GetByte(msg, pos)
+            ch = RDMEM_8(msg, pos)
             IfCondition EqualTo(ch, 39) ThenBlock: {
                 name_start = Add(pos, 1)
                 close_pos = -1
                 end = name_start
                 WhileLoop LessThan(end, msg_len) {
-                    IfCondition EqualTo(GetByte(msg, end), 39) ThenBlock: {
+                    IfCondition EqualTo(RDMEM_8(msg, end), 39) ThenBlock: {
                         close_pos = end
                         end = msg_len
                     }
@@ -885,8 +908,8 @@ Function.LSP_StrStartsWith {
         
         i = 0
         WhileLoop LessThan(i, pre_len) {
-            a = GetByte(str, i)
-            b = GetByte(prefix, i)
+            a = RDMEM_8(str, i)
+            b = RDMEM_8(prefix, i)
             IfCondition NotEqual(a, b) ThenBlock: { ReturnValue(0) }
             i = Add(i, 1)
         }
@@ -914,8 +937,8 @@ Function.LSP_StrContains {
             match = 1
             j = 0
             WhileLoop LessThan(j, n_len) {
-                a = GetByte(haystack, Add(i, j))
-                b = GetByte(needle, j)
+                a = RDMEM_8(haystack, Add(i, j))
+                b = RDMEM_8(needle, j)
                 IfCondition NotEqual(a, b) ThenBlock: {
                     match = 0
                     j = n_len
@@ -991,7 +1014,7 @@ Function.LSP_IsImportedFunc {
                 last_dot = -1
                 d = 0
                 WhileLoop LessThan(d, imp_len) {
-                    ch = GetByte(imp_name, d)
+                    ch = RDMEM_8(imp_name, d)
                     IfCondition EqualTo(ch, 46) ThenBlock: {
                         last_dot = d
                     }
@@ -1167,7 +1190,7 @@ Function.LSP_ExtractQuotedName {
         quote1 = -1
         idx = 0
         WhileLoop LessThan(idx, msg_len) {
-            ch = GetByte(msg, idx)
+            ch = RDMEM_8(msg, idx)
             IfCondition EqualTo(ch, 39) ThenBlock: {
                 quote1 = idx
                 idx = msg_len
@@ -1181,7 +1204,7 @@ Function.LSP_ExtractQuotedName {
         quote2 = -1
         idx = search_start
         WhileLoop LessThan(idx, msg_len) {
-            ch = GetByte(msg, idx)
+            ch = RDMEM_8(msg, idx)
             IfCondition EqualTo(ch, 39) ThenBlock: {
                 quote2 = idx
                 idx = msg_len
@@ -1246,11 +1269,11 @@ Function.LSP_DoWork {
         has_imports = 0
         scan_pos = 0
         WhileLoop LessThan(scan_pos, len) {
-            c = GetByte(source, scan_pos)
+            c = RDMEM_8(source, scan_pos)
             // 'L' (76) for LibraryImport.
             IfCondition EqualTo(c, 76) ThenBlock: {
                 IfCondition LessThan(Add(scan_pos, 14), len) ThenBlock: {
-                    c13 = GetByte(source, Add(scan_pos, 13))
+                    c13 = RDMEM_8(source, Add(scan_pos, 13))
                     IfCondition EqualTo(c13, 46) ThenBlock: {
                         has_imports = 1
                         scan_pos = len
@@ -1263,14 +1286,14 @@ Function.LSP_DoWork {
                 IfCondition EqualTo(scan_pos, 0) ThenBlock: {
                     is_line_start = 1
                 } ElseBlock: {
-                    prev_c = GetByte(source, Subtract(scan_pos, 1))
+                    prev_c = RDMEM_8(source, Subtract(scan_pos, 1))
                     IfCondition EqualTo(prev_c, 10) ThenBlock: {
                         is_line_start = 1
                     }
                 }
                 IfCondition EqualTo(is_line_start, 1) ThenBlock: {
                     IfCondition LessThan(Add(scan_pos, 7), len) ThenBlock: {
-                        c6 = GetByte(source, Add(scan_pos, 6))
+                        c6 = RDMEM_8(source, Add(scan_pos, 6))
                         IfCondition EqualTo(c6, 46) ThenBlock: {
                             has_imports = 1
                             scan_pos = len
@@ -1579,6 +1602,7 @@ Function.LSP_SendError {
         JSON.SetString(resp, "error", msg)
         wire = JSON.SerializeObject(resp)
         PlatformIPC_SendMsg(client_fd, wire)
+        Ipc_FreeShallow(resp)
         LSP_FreeStr(wire)
     }
 }
@@ -1631,6 +1655,7 @@ Function.LSP_SendResult {
         
         wire = JSON.SerializeObject(resp)
         PlatformIPC_SendMsg(client_fd, wire)
+        Ipc_FreeShallow(resp)
         LSP_FreeStr(wire)
     }
 }
@@ -1646,6 +1671,11 @@ Function.LSP_SendSchema {
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
         wire = JSON.SerializeObject(resp)
         PlatformIPC_SendMsg(client_fd, wire)
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
         LSP_FreeStr(wire)
     }
 }

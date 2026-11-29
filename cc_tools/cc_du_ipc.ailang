@@ -49,6 +49,29 @@ FixedPool.CCDuState {
     "human":        Initialize=0,  CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // OUTPUT HELPERS
 // =============================================================================
@@ -77,7 +100,7 @@ Function.CCDu_AppendInt {
         ndig = 0
         n = num
         WhileLoop GreaterThan(n, 0) {
-            SetByte(tmp, ndig, Add(48, Modulo(n, 10)))
+            WRMEM_8(tmp, ndig, Add(48, Modulo(n, 10)))
             ndig = Add(ndig, 1)
             n = Divide(n, 10)
         }
@@ -85,7 +108,7 @@ Function.CCDu_AppendInt {
         WhileLoop GreaterEqual(i, 0) {
             space = Subtract(CCDuConst.RESULT_CAP, CCDuState.result_pos)
             IfCondition GreaterThan(space, 0) ThenBlock: {
-                SetByte(CCDuState.result_buf, CCDuState.result_pos, GetByte(tmp, i))
+                WRMEM_8(CCDuState.result_buf, CCDuState.result_pos, RDMEM_8(tmp, i))
                 CCDuState.result_pos = Add(CCDuState.result_pos, 1)
             }
             i = Subtract(i, 1)
@@ -131,9 +154,9 @@ Function.CCDu_U32 {
     Output: Integer
     Body: {
         p = Add(buf, off)
-        v = Add(GetByte(p, 0), Multiply(GetByte(p, 1), 256))
-        v = Add(v, Multiply(GetByte(p, 2), 65536))
-        v = Add(v, Multiply(GetByte(p, 3), 16777216))
+        v = Add(RDMEM_8(p, 0), Multiply(RDMEM_8(p, 1), 256))
+        v = Add(v, Multiply(RDMEM_8(p, 2), 65536))
+        v = Add(v, Multiply(RDMEM_8(p, 3), 16777216))
         ReturnValue(v)
     }
 }
@@ -144,9 +167,9 @@ Function.CCDu_U64 {
     Output: Integer
     Body: {
         p = Add(buf, off)
-        v = Add(GetByte(p, 0), Multiply(GetByte(p, 1), 256))
-        v = Add(v, Multiply(GetByte(p, 2), 65536))
-        v = Add(v, Multiply(GetByte(p, 3), 16777216))
+        v = Add(RDMEM_8(p, 0), Multiply(RDMEM_8(p, 1), 256))
+        v = Add(v, Multiply(RDMEM_8(p, 2), 65536))
+        v = Add(v, Multiply(RDMEM_8(p, 3), 16777216))
         ReturnValue(v)
     }
 }
@@ -166,13 +189,13 @@ Function.CCDu_StatPath {
         rc = SystemCall(CCDuSys.SYS_FSTATAT, CCDuSys.AT_FDCWD, path, statbuf, 0)
         IfCondition LessThan(rc, 0) ThenBlock: {
             Deallocate(statbuf, CCDuConst.STAT_SIZE)
-            StoreValue(is_dir_ptr, 0, "dword")
+            WRMEM_32(is_dir_ptr, 0)
             ReturnValue(0)
         }
         mode = CCDu_U32(statbuf, 24)
         ft = BitwiseAnd(mode, CCDuSys.S_IFMT)
         is_dir = EqualTo(ft, CCDuSys.S_IFDIR)
-        StoreValue(is_dir_ptr, is_dir, "dword")
+        WRMEM_32(is_dir_ptr, is_dir)
         // Use st_size (apparent bytes) — reliable on NTFS
         size = CCDu_U64(statbuf, 48)
         Deallocate(statbuf, CCDuConst.STAT_SIZE)
@@ -203,11 +226,11 @@ Function.CCDu_SumDir {
             pos = 0
             WhileLoop LessThan(pos, n) {
                 entry = Add(dirbuf, pos)
-                reclen = Add(GetByte(entry, 16), Multiply(GetByte(entry, 17), 256))
+                reclen = Add(RDMEM_8(entry, 16), Multiply(RDMEM_8(entry, 17), 256))
                 IfCondition EqualTo(reclen, 0) ThenBlock: { BreakLoop }
                 dname = Add(entry, 19)
-                d0 = GetByte(dname, 0)
-                d1 = GetByte(dname, 1)
+                d0 = RDMEM_8(dname, 0)
+                d1 = RDMEM_8(dname, 1)
                 skip = 0
                 IfCondition EqualTo(d0, 46) ThenBlock: {
                     IfCondition Or(EqualTo(d1, 0), EqualTo(d1, 46)) ThenBlock: { skip = 1 }
@@ -217,18 +240,18 @@ Function.CCDu_SumDir {
                     child_len = Add(Add(dir_len, dname_len), 2)
                     child = Allocate(child_len)
                     MemoryCopy(child, dir_path, dir_len)
-                    last_ch = GetByte(dir_path, Subtract(dir_len, 1))
+                    last_ch = RDMEM_8(dir_path, Subtract(dir_len, 1))
                     name_off = dir_len
                     IfCondition NotEqual(last_ch, 47) ThenBlock: {
-                        SetByte(child, dir_len, 47)
+                        WRMEM_8(child, dir_len, 47)
                         name_off = Add(dir_len, 1)
                     }
                     MemoryCopy(Add(child, name_off), dname, dname_len)
-                    SetByte(child, Add(name_off, dname_len), 0)
+                    WRMEM_8(child, Add(name_off, dname_len), 0)
 
-                    StoreValue(is_dir_holder, 0, "dword")
+                    WRMEM_32(is_dir_holder, 0)
                     file_size = CCDu_StatPath(child, is_dir_holder)
-                    is_dir = Dereference(is_dir_holder, "dword")
+                    is_dir = RDMEM_32(is_dir_holder)
                     total = Add(total, file_size)
                     IfCondition EqualTo(is_dir, 1) ThenBlock: {
                         sub_total = CCDu_SumDir(child, Add(depth, 1))
@@ -288,7 +311,10 @@ Function.CCDu_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -303,7 +329,10 @@ Function.CCDu_SendResult {
         JSON.SetBool(resp, "ok", 1)
         JSON.SetString(resp, "content", CCDuState.result_buf)
         IfCondition EqualTo(truncated, 1) ThenBlock: { JSON.SetBool(resp, "truncated", 1) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -316,7 +345,14 @@ Function.CCDu_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -359,15 +395,15 @@ Function.CCDu_HandleRequest {
             human_str = UtilArgs_GetString(validated, "human")
             CCDuState.human = 0
             IfCondition NotEqual(human_str, 0) ThenBlock: {
-                IfCondition EqualTo(GetByte(human_str, 0), 116) ThenBlock: { CCDuState.human = 1 }
+                IfCondition EqualTo(RDMEM_8(human_str, 0), 116) ThenBlock: { CCDuState.human = 1 }
             }
             CCDuState.result_pos = 0
             CCDuState.truncated  = 0
 
             is_dir_holder = Allocate(8)
-            StoreValue(is_dir_holder, 0, "dword")
+            WRMEM_32(is_dir_holder, 0)
             self_size = CCDu_StatPath(path, is_dir_holder)
-            is_dir = Dereference(is_dir_holder, "dword")
+            is_dir = RDMEM_32(is_dir_holder)
             Deallocate(is_dir_holder, 8)
 
             IfCondition LessThan(self_size, 0) ThenBlock: {
@@ -381,7 +417,7 @@ Function.CCDu_HandleRequest {
                 total = Add(total, sub)
             }
             CCDu_EmitLine(total, path)
-            SetByte(CCDuState.result_buf, CCDuState.result_pos, 0)
+            WRMEM_8(CCDuState.result_buf, CCDuState.result_pos, 0)
             CCDu_SendResult(client_fd, id, CCDuState.truncated)
             JSON.Free(parsed)
             ReturnValue(0)
@@ -417,6 +453,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCDu_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

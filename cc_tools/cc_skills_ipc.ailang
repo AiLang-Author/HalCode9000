@@ -48,6 +48,28 @@ FixedPool.CCSkillsState {
     "running":   Initialize=1, CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
 Function.CCSkills_BuildSchema {
     Input: tool_name: Address
     Output: Address
@@ -78,7 +100,7 @@ Function.CCSkills_GetArg {
         off = 0
         WhileLoop LessThan(cur, target_index) {
             WhileLoop LessThan(off, n) {
-                ch = GetByte(buf, off)
+                ch = RDMEM_8(buf, off)
                 off = Add(off, 1)
                 IfCondition EqualTo(ch, 0) ThenBlock: { BreakLoop }
             }
@@ -91,7 +113,7 @@ Function.CCSkills_GetArg {
         start = off
         len = 0
         WhileLoop LessThan(off, n) {
-            ch = GetByte(buf, off)
+            ch = RDMEM_8(buf, off)
             IfCondition EqualTo(ch, 0) ThenBlock: { BreakLoop }
             len = Add(len, 1)
             off = Add(off, 1)
@@ -103,10 +125,10 @@ Function.CCSkills_GetArg {
         out = Allocate(Add(len, 1))
         i = 0
         WhileLoop LessThan(i, len) {
-            SetByte(out, i, GetByte(buf, Add(start, i)))
+            WRMEM_8(out, i, RDMEM_8(buf, Add(start, i)))
             i = Add(i, 1)
         }
-        SetByte(out, len, 0)
+        WRMEM_8(out, len, 0)
         Deallocate(buf, 4096)
         ReturnValue(out)
     }
@@ -128,25 +150,25 @@ Function.CCSkills_GetHome {
         // Scan for H=72 O=79 M=77 E=69 ==61
         i = 0
         WhileLoop LessThan(i, n) {
-            IfCondition EqualTo(GetByte(buf, i), 72) ThenBlock: {
-                IfCondition EqualTo(GetByte(buf, Add(i, 1)), 79) ThenBlock: {
-                    IfCondition EqualTo(GetByte(buf, Add(i, 2)), 77) ThenBlock: {
-                        IfCondition EqualTo(GetByte(buf, Add(i, 3)), 69) ThenBlock: {
-                            IfCondition EqualTo(GetByte(buf, Add(i, 4)), 61) ThenBlock: {
+            IfCondition EqualTo(RDMEM_8(buf, i), 72) ThenBlock: {
+                IfCondition EqualTo(RDMEM_8(buf, Add(i, 1)), 79) ThenBlock: {
+                    IfCondition EqualTo(RDMEM_8(buf, Add(i, 2)), 77) ThenBlock: {
+                        IfCondition EqualTo(RDMEM_8(buf, Add(i, 3)), 69) ThenBlock: {
+                            IfCondition EqualTo(RDMEM_8(buf, Add(i, 4)), 61) ThenBlock: {
                                 val_start = Add(i, 5)
                                 val_end = val_start
                                 WhileLoop LessThan(val_end, n) {
-                                    IfCondition EqualTo(GetByte(buf, val_end), 0) ThenBlock: { BreakLoop }
+                                    IfCondition EqualTo(RDMEM_8(buf, val_end), 0) ThenBlock: { BreakLoop }
                                     val_end = Add(val_end, 1)
                                 }
                                 val_len = Subtract(val_end, val_start)
                                 out = Allocate(Add(val_len, 1))
                                 k = 0
                                 WhileLoop LessThan(k, val_len) {
-                                    SetByte(out, k, GetByte(buf, Add(val_start, k)))
+                                    WRMEM_8(out, k, RDMEM_8(buf, Add(val_start, k)))
                                     k = Add(k, 1)
                                 }
-                                SetByte(out, val_len, 0)
+                                WRMEM_8(out, val_len, 0)
                                 Deallocate(buf, 8192)
                                 ReturnValue(out)
                             }
@@ -156,7 +178,7 @@ Function.CCSkills_GetHome {
             }
             // Advance past null terminator to next env entry
             WhileLoop LessThan(i, n) {
-                IfCondition EqualTo(GetByte(buf, i), 0) ThenBlock: { BreakLoop }
+                IfCondition EqualTo(RDMEM_8(buf, i), 0) ThenBlock: { BreakLoop }
                 i = Add(i, 1)
             }
             i = Add(i, 1)
@@ -175,7 +197,7 @@ Function.CCSkills_Dirname {
         len = StringLength(path)
         i = Subtract(len, 1)
         WhileLoop GreaterEqual(i, 0) {
-            ch = GetByte(path, i)
+            ch = RDMEM_8(path, i)
             IfCondition EqualTo(ch, 47) ThenBlock: { BreakLoop }
             i = Subtract(i, 1)
         }
@@ -183,10 +205,10 @@ Function.CCSkills_Dirname {
         out = Allocate(Add(i, 1))
         j = 0
         WhileLoop LessThan(j, i) {
-            SetByte(out, j, GetByte(path, j))
+            WRMEM_8(out, j, RDMEM_8(path, j))
             j = Add(j, 1)
         }
-        SetByte(out, i, 0)
+        WRMEM_8(out, i, 0)
         ReturnValue(out)
     }
 }
@@ -198,9 +220,9 @@ Function.CCSkills_TrimNewline {
         len = StringLength(s)
         i = Subtract(len, 1)
         WhileLoop GreaterEqual(i, 0) {
-            ch = GetByte(s, i)
-            IfCondition EqualTo(ch, 10) ThenBlock: { SetByte(s, i, 0) }
-            IfCondition EqualTo(ch, 13) ThenBlock: { SetByte(s, i, 0) }
+            ch = RDMEM_8(s, i)
+            IfCondition EqualTo(ch, 10) ThenBlock: { WRMEM_8(s, i, 0) }
+            IfCondition EqualTo(ch, 13) ThenBlock: { WRMEM_8(s, i, 0) }
             IfCondition NotEqual(ch, 10) ThenBlock: {
                 IfCondition NotEqual(ch, 13) ThenBlock: { BreakLoop }
             }
@@ -218,15 +240,15 @@ Function.CCSkills_ShellCapture {
         pf = Allocate(8)
         pr = SystemCall(CCSkillsSys.SYS_PIPE, pf, 0, 0, 0, 0)
         IfCondition LessThan(pr, 0) ThenBlock: { Deallocate(pf, 8)  ReturnValue(0) }
-        pipe_r = Dereference(pf, "dword")
-        pipe_w = Dereference(Add(pf, 4), "dword")
+        pipe_r = RDMEM_32(pf)
+        pipe_w = RDMEM_32(pf, 4)
         Deallocate(pf, 8)
 
         argv = Allocate(32)
-        StoreValue(Add(argv, 0), "/bin/sh")
-        StoreValue(Add(argv, 8), "-c")
-        StoreValue(Add(argv, 16), cmd)
-        StoreValue(Add(argv, 24), 0)
+        WRMEM_64(argv, 0, "/bin/sh")
+        WRMEM_64(argv, 8, "-c")
+        WRMEM_64(argv, 16, cmd)
+        WRMEM_64(argv, 24, 0)
 
         pid = SystemCall(CCSkillsSys.SYS_FORK, 0, 0, 0, 0, 0)
         IfCondition LessThan(pid, 0) ThenBlock: {
@@ -264,12 +286,12 @@ Function.CCSkills_ShellCapture {
             IfCondition LessEqual(n, 0) ThenBlock: { BreakLoop }
             i = 0
             WhileLoop LessThan(i, n) {
-                SetByte(out, Add(used, i), GetByte(chunk, i))
+                WRMEM_8(out, Add(used, i), RDMEM_8(chunk, i))
                 i = Add(i, 1)
             }
             used = Add(used, n)
         }
-        SetByte(out, used, 0)
+        WRMEM_8(out, used, 0)
         Deallocate(chunk, CCSkillsConst.READ_CHUNK)
         SystemCall(CCSkillsSys.SYS_CLOSE, pipe_r, 0, 0, 0, 0)
         status_buf = Allocate(8)
@@ -294,7 +316,7 @@ Function.CCSkills_ParseLsOutput {
         WhileLoop LessThan(i, raw_len) {
             line_start = i
             WhileLoop LessThan(i, raw_len) {
-                ch = GetByte(raw, i)
+                ch = RDMEM_8(raw, i)
                 IfCondition EqualTo(ch, 10) ThenBlock: { BreakLoop }
                 IfCondition EqualTo(ch, 0)  ThenBlock: { BreakLoop }
                 i = Add(i, 1)
@@ -304,19 +326,19 @@ Function.CCSkills_ParseLsOutput {
                 k = 0
                 WhileLoop LessThan(k, line_len) {
                     IfCondition LessThan(out_used, CCSkillsConst.MAX_LIST) ThenBlock: {
-                        SetByte(out, out_used, GetByte(raw, Add(line_start, k)))
+                        WRMEM_8(out, out_used, RDMEM_8(raw, Add(line_start, k)))
                         out_used = Add(out_used, 1)
                     }
                     k = Add(k, 1)
                 }
                 IfCondition LessThan(out_used, CCSkillsConst.MAX_LIST) ThenBlock: {
-                    SetByte(out, out_used, 10)
+                    WRMEM_8(out, out_used, 10)
                     out_used = Add(out_used, 1)
                 }
             }
-            IfCondition EqualTo(GetByte(raw, i), 10) ThenBlock: { i = Add(i, 1) }
+            IfCondition EqualTo(RDMEM_8(raw, i), 10) ThenBlock: { i = Add(i, 1) }
         }
-        SetByte(out, out_used, 0)
+        WRMEM_8(out, out_used, 0)
         ReturnValue(out)
     }
 }
@@ -330,10 +352,10 @@ Function.CCSkills_ValidateName {
         len = StringLength(name)
         IfCondition EqualTo(len, 0) ThenBlock: { ReturnValue(0) }
         IfCondition GreaterThan(len, 64) ThenBlock: { ReturnValue(0) }
-        IfCondition EqualTo(GetByte(name, 0), 46) ThenBlock: { ReturnValue(0) }
+        IfCondition EqualTo(RDMEM_8(name, 0), 46) ThenBlock: { ReturnValue(0) }
         i = 0
         WhileLoop LessThan(i, len) {
-            ch = GetByte(name, i)
+            ch = RDMEM_8(name, i)
             // Allow a-z, 0-9, hyphen, and '/' (category/name separator)
             IfCondition EqualTo(ch, 46) ThenBlock: {
                 IfCondition EqualTo(i, 0) ThenBlock: { ReturnValue(0) }
@@ -351,10 +373,10 @@ Function.CCSkills_WriteErr {
         mlen = StringLength(msg)
         i = 0
         WhileLoop LessThan(i, mlen) {
-            SetByte(err_buf, i, GetByte(msg, i))
+            WRMEM_8(err_buf, i, RDMEM_8(msg, i))
             i = Add(i, 1)
         }
-        SetByte(err_buf, mlen, 0)
+        WRMEM_8(err_buf, mlen, 0)
     }
 }
 
@@ -414,12 +436,12 @@ Function.CCSkills_DoRead {
             IfCondition LessEqual(n, 0) ThenBlock: { BreakLoop }
             i = 0
             WhileLoop LessThan(i, n) {
-                SetByte(out, Add(used, i), GetByte(chunk, i))
+                WRMEM_8(out, Add(used, i), RDMEM_8(chunk, i))
                 i = Add(i, 1)
             }
             used = Add(used, n)
         }
-        SetByte(out, used, 0)
+        WRMEM_8(out, used, 0)
         Deallocate(chunk, CCSkillsConst.READ_CHUNK)
         SystemCall(CCSkillsSys.SYS_CLOSE, fd, 0, 0, 0, 0)
         ReturnValue(out)
@@ -436,7 +458,10 @@ Function.CCSkills_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", error_msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -450,7 +475,10 @@ Function.CCSkills_SendResult {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 1)
         JSON.SetString(resp, "content", content)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -463,7 +491,14 @@ Function.CCSkills_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -504,7 +539,7 @@ Function.CCSkills_HandleRequest {
                 ReturnValue(0)
             }
             err_buf = Allocate(256)
-            SetByte(err_buf, 0, 0)
+            WRMEM_8(err_buf, 0, 0)
             content = 0
             IfCondition EqualTo(StringCompare(op, "list"), 0) ThenBlock: {
                 content = CCSkills_DoList(err_buf)
@@ -519,7 +554,7 @@ Function.CCSkills_HandleRequest {
                 content = CCSkills_DoRead(name, err_buf)
             }
             IfCondition EqualTo(content, 0) ThenBlock: {
-                IfCondition EqualTo(GetByte(err_buf, 0), 0) ThenBlock: {
+                IfCondition EqualTo(RDMEM_8(err_buf, 0), 0) ThenBlock: {
                     CCSkills_SendError(client_fd, id, "unknown op: use list or read")
                 } ElseBlock: {
                     CCSkills_SendError(client_fd, id, err_buf)
@@ -586,6 +621,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCSkills_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

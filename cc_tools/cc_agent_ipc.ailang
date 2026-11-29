@@ -41,6 +41,29 @@ FixedPool.AgentState {
     "running":       Initialize=1, CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // Leave the tool's process group and drop every inherited socket.
 // The daemon is forked from cc_agent_ipc, so without this it keeps the
 // @halcode/Agent listen fd and the host's client fd. A read on that dup
@@ -69,19 +92,19 @@ Function.Agent_BuildInheritedEnvp {
 
         envp = Allocate(4096)
         idx = 0
-        StoreValue(Add(envp, 0), buf)
+        WRMEM_64(envp, 0, buf)
         i = 0
         WhileLoop LessThan(i, n) {
-            IfCondition EqualTo(GetByte(buf, i), 0) ThenBlock: {
+            IfCondition EqualTo(RDMEM_8(buf, i), 0) ThenBlock: {
                 next_pos = Add(i, 1)
                 IfCondition LessThan(next_pos, n) ThenBlock: {
                     idx = Add(idx, 1)
-                    StoreValue(Add(envp, Multiply(idx, 8)), Add(buf, next_pos))
+                    WRMEM_64(envp, Multiply(idx, 8), Add(buf, next_pos))
                 }
             }
             i = Add(i, 1)
         }
-        StoreValue(Add(envp, Multiply(Add(idx, 1), 8)), 0)
+        WRMEM_64(envp, Multiply(Add(idx, 1), 8), 0)
         ReturnValue(envp)
     }
 }
@@ -106,34 +129,34 @@ Function.Agent_GetEnv {
             match = 1
             j = 0
             WhileLoop LessThan(j, var_len) {
-                IfCondition NotEqual(GetByte(buf, Add(i, j)), GetByte(var_name, j)) ThenBlock: {
+                IfCondition NotEqual(RDMEM_8(buf, Add(i, j)), RDMEM_8(var_name, j)) ThenBlock: {
                     match = 0
                     BreakLoop
                 }
                 j = Add(j, 1)
             }
             IfCondition EqualTo(match, 1) ThenBlock: {
-                IfCondition EqualTo(GetByte(buf, Add(i, var_len)), 61) ThenBlock: {
+                IfCondition EqualTo(RDMEM_8(buf, Add(i, var_len)), 61) ThenBlock: {
                     val_start = Add(i, Add(var_len, 1))
                     val_end = val_start
                     WhileLoop LessThan(val_end, n) {
-                        IfCondition EqualTo(GetByte(buf, val_end), 0) ThenBlock: { BreakLoop }
+                        IfCondition EqualTo(RDMEM_8(buf, val_end), 0) ThenBlock: { BreakLoop }
                         val_end = Add(val_end, 1)
                     }
                     val_len = Subtract(val_end, val_start)
                     out = Allocate(Add(val_len, 1))
                     k = 0
                     WhileLoop LessThan(k, val_len) {
-                        SetByte(out, k, GetByte(buf, Add(val_start, k)))
+                        WRMEM_8(out, k, RDMEM_8(buf, Add(val_start, k)))
                         k = Add(k, 1)
                     }
-                    SetByte(out, val_len, 0)
+                    WRMEM_8(out, val_len, 0)
                     Deallocate(buf, 65536)
                     ReturnValue(out)
                 }
             }
             WhileLoop LessThan(i, n) {
-                IfCondition EqualTo(GetByte(buf, i), 0) ThenBlock: { BreakLoop }
+                IfCondition EqualTo(RDMEM_8(buf, i), 0) ThenBlock: { BreakLoop }
                 i = Add(i, 1)
             }
             i = Add(i, 1)
@@ -166,7 +189,10 @@ Function.Agent_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", error_msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -180,7 +206,10 @@ Function.Agent_SendResult {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 1)
         IfCondition NotEqual(content, 0) ThenBlock: { JSON.SetString(resp, "content", content) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -191,6 +220,7 @@ Function.Agent_SendSchema {
         resp_str = StringConcat("{\"method\":\"schema_response\",\"schema\":", schema_str)
         resp_str = StringConcat(resp_str, "}")
         PlatformIPC_SendMsg(client_fd, resp_str)
+        Deallocate(resp_str, Add(StringLength(resp_str), 1))
     }
 }
 
@@ -207,7 +237,10 @@ Function.Agent_CallPgmem {
         JSON.SetString(wrap, "id", "agent_internal")
         JSON.SetObject(wrap, "args", args_obj)
         
-        PlatformIPC_SendMsg(fd, JSON.SerializeObject(wrap))
+        wire = JSON.SerializeObject(wrap)
+        PlatformIPC_SendMsg(fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(wrap)
         resp_str = PlatformIPC_RecvMsg(fd)
         PlatformIPC_Close(fd)
         ReturnValue(resp_str)
@@ -227,7 +260,7 @@ Function.Agent_LogMsg {
         llen = StringLength(msg)
         SystemCall(AgentSys.SYS_WRITE, lfd, msg, llen, 0, 0)
         nl = Allocate(4)
-        SetByte(nl, 0, 10) SetByte(nl, 1, 0)
+        WRMEM_8(nl, 0, 10) WRMEM_8(nl, 1, 0)
         SystemCall(AgentSys.SYS_WRITE, lfd, nl, 1, 0, 0)
         Deallocate(nl, 4)
         SystemCall(AgentSys.SYS_CLOSE, lfd, 0, 0, 0, 0)
@@ -335,23 +368,23 @@ Function.Agent_HandleRequest {
                 IfCondition EqualTo(cpid, 0) ThenBlock: {
                     Agent_Detach()
                     argv = Allocate(32)
-                    StoreValue(Add(argv, 0), "/bin/sh")
-                    StoreValue(Add(argv, 8), "-c")
+                    WRMEM_64(argv, 0, "/bin/sh")
+                    WRMEM_64(argv, 8, "-c")
                     cmd = cmd_prefix
                     cmd = StringConcat(cmd, in_path)
                     cmd = StringConcat(cmd, " > ")
                     cmd = StringConcat(cmd, out_path)
                     cmd = StringConcat(cmd, " 2>>")
                     cmd = StringConcat(cmd, log_path)
-                    StoreValue(Add(argv, 16), cmd)
-                    StoreValue(Add(argv, 24), 0)
+                    WRMEM_64(argv, 16, cmd)
+                    WRMEM_64(argv, 24, 0)
                     SystemCall(AgentSys.SYS_EXECVE, "/bin/sh", argv, envp)
                     SystemCall(AgentSys.SYS_EXIT, 1, 0, 0, 0, 0)
                 }
 
                 status_ptr2 = Allocate(8)
                 SystemCall(AgentSys.SYS_WAIT4, cpid, status_ptr2, 0, 0, 0)
-                raw_status2 = Dereference(status_ptr2, "dword")
+                raw_status2 = RDMEM_32(status_ptr2)
                 exit_code2 = Modulo(Divide(raw_status2, 256), 256)
                 Deallocate(status_ptr2, 8)
                 Agent_LogMsg(log_path, StringConcat("[daemon] worker exited, code=", NumberToString(exit_code2)))
@@ -364,7 +397,7 @@ Function.Agent_HandleRequest {
                     SystemCall(AgentSys.SYS_CLOSE, out_fd, 0, 0, 0, 0)
                     Agent_LogMsg(log_path, StringConcat("[daemon] output bytes=", NumberToString(n)))
                     IfCondition GreaterThan(n, 0) ThenBlock: {
-                        SetByte(buf, n, 0)
+                        WRMEM_8(buf, n, 0)
                         out_content = buf
                     }
                 } ElseBlock: {
@@ -455,22 +488,22 @@ SubRoutine.Main {
             pfd = Allocate(16)
             WhileLoop EqualTo(done, 0) {
                 // Fill pollfd[0] for persistent client (HC or first connector)
-                StoreValue(pfd, client_fd, "dword")
-                SetByte(pfd, 4, 1)   // events = POLLIN
-                SetByte(pfd, 5, 0)
-                SetByte(pfd, 6, 0)   // revents cleared
-                SetByte(pfd, 7, 0)
+                WRMEM_32(pfd, client_fd)
+                WRMEM_8(pfd, 4, 1)   // events = POLLIN
+                WRMEM_8(pfd, 5, 0)
+                WRMEM_8(pfd, 6, 0)   // revents cleared
+                WRMEM_8(pfd, 7, 0)
                 // Fill pollfd[1] for listen socket (new MCP connections)
-                StoreValue(Add(pfd, 8), AgentState.listen_fd, "dword")
-                SetByte(pfd, 12, 1)  // events = POLLIN
-                SetByte(pfd, 13, 0)
-                SetByte(pfd, 14, 0)  // revents cleared
-                SetByte(pfd, 15, 0)
+                WRMEM_32(pfd, 8, AgentState.listen_fd)
+                WRMEM_8(pfd, 12, 1)  // events = POLLIN
+                WRMEM_8(pfd, 13, 0)
+                WRMEM_8(pfd, 14, 0)  // revents cleared
+                WRMEM_8(pfd, 15, 0)
 
                 SystemCall(AgentSys.SYS_POLL, pfd, 2, -1, 0, 0)
 
-                rev_client = GetByte(pfd, 6)
-                rev_listen = GetByte(pfd, 14)
+                rev_client = RDMEM_8(pfd, 6)
+                rev_listen = RDMEM_8(pfd, 14)
 
                 // New connection from MCP client: accept, serve once, close
                 IfCondition NotEqual(rev_listen, 0) ThenBlock: {
@@ -481,6 +514,7 @@ SubRoutine.Main {
                         IfCondition NotEqual(mcp_req, 0) ThenBlock: {
                             IfCondition NotEqual(mcp_req, -1) ThenBlock: {
                                 Agent_HandleRequest(new_fd, mcp_req)
+                                Deallocate(mcp_req, Add(StringLength(mcp_req), 1))
                             }
                         }
                         PlatformIPC_Close(new_fd)
@@ -494,6 +528,7 @@ SubRoutine.Main {
                     IfCondition NotEqual(req, 0) ThenBlock: {
                         IfCondition NotEqual(req, -1) ThenBlock: {
                             Agent_HandleRequest(client_fd, req)
+                            Deallocate(req, Add(StringLength(req), 1))
                         }
                     }
                 }

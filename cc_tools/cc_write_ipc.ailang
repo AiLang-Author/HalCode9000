@@ -53,6 +53,29 @@ FixedPool.CCWriteUndo {
     "MAX_FILE":    Initialize=4194304
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // UNDO JOURNAL (record before-image before modifying a file)
 // =============================================================================
@@ -72,25 +95,25 @@ Function.CCWrite_UndoGetHome {
         }
         i = 0
         WhileLoop LessThan(i, n) {
-            IfCondition EqualTo(GetByte(buf, i), 72) ThenBlock: {
-                IfCondition EqualTo(GetByte(buf, Add(i, 1)), 79) ThenBlock: {
-                    IfCondition EqualTo(GetByte(buf, Add(i, 2)), 77) ThenBlock: {
-                        IfCondition EqualTo(GetByte(buf, Add(i, 3)), 69) ThenBlock: {
-                            IfCondition EqualTo(GetByte(buf, Add(i, 4)), 61) ThenBlock: {
+            IfCondition EqualTo(RDMEM_8(buf, i), 72) ThenBlock: {
+                IfCondition EqualTo(RDMEM_8(buf, Add(i, 1)), 79) ThenBlock: {
+                    IfCondition EqualTo(RDMEM_8(buf, Add(i, 2)), 77) ThenBlock: {
+                        IfCondition EqualTo(RDMEM_8(buf, Add(i, 3)), 69) ThenBlock: {
+                            IfCondition EqualTo(RDMEM_8(buf, Add(i, 4)), 61) ThenBlock: {
                                 val_start = Add(i, 5)
                                 val_end = val_start
                                 WhileLoop LessThan(val_end, n) {
-                                    IfCondition EqualTo(GetByte(buf, val_end), 0) ThenBlock: { BreakLoop }
+                                    IfCondition EqualTo(RDMEM_8(buf, val_end), 0) ThenBlock: { BreakLoop }
                                     val_end = Add(val_end, 1)
                                 }
                                 val_len = Subtract(val_end, val_start)
                                 out = Allocate(Add(val_len, 1))
                                 k = 0
                                 WhileLoop LessThan(k, val_len) {
-                                    SetByte(out, k, GetByte(buf, Add(val_start, k)))
+                                    WRMEM_8(out, k, RDMEM_8(buf, Add(val_start, k)))
                                     k = Add(k, 1)
                                 }
-                                SetByte(out, val_len, 0)
+                                WRMEM_8(out, val_len, 0)
                                 Deallocate(buf, 8192)
                                 ReturnValue(out)
                             }
@@ -99,7 +122,7 @@ Function.CCWrite_UndoGetHome {
                 }
             }
             WhileLoop LessThan(i, n) {
-                IfCondition EqualTo(GetByte(buf, i), 0) ThenBlock: { BreakLoop }
+                IfCondition EqualTo(RDMEM_8(buf, i), 0) ThenBlock: { BreakLoop }
                 i = Add(i, 1)
             }
             i = Add(i, 1)
@@ -154,7 +177,7 @@ Function.CCWrite_UndoReadHead {
             Deallocate(buf, 32)
             ReturnValue(0)
         }
-        SetByte(buf, n, 0)
+        WRMEM_8(buf, n, 0)
         val = StringToInt(buf)
         Deallocate(buf, 32)
         ReturnValue(val)
@@ -219,7 +242,7 @@ Function.CCWrite_ClearRedo {
             n = SystemCall(CCWriteSys.SYS_READ, fd, buf, 31, 0, 0)
             SystemCall(CCWriteSys.SYS_CLOSE, fd, 0, 0, 0, 0)
             IfCondition GreaterThan(n, 0) ThenBlock: {
-                SetByte(buf, n, 0)
+                WRMEM_8(buf, n, 0)
                 rhead = StringToInt(buf)
             }
             Deallocate(buf, 32)
@@ -266,7 +289,7 @@ Function.CCWrite_ReadFile {
         IfCondition LessThan(fd, 0) ThenBlock: { ReturnValue(0) }
         stat_buf = Allocate(144)
         SystemCall(CCWriteSys.SYS_FSTAT, fd, stat_buf, 0, 0, 0)
-        size = Dereference(Add(stat_buf, 48))
+        size = RDMEM_64(stat_buf, 48)
         Deallocate(stat_buf, 144)
         IfCondition GreaterThan(size, CCWriteUndo.MAX_FILE) ThenBlock: {
             SystemCall(CCWriteSys.SYS_CLOSE, fd, 0, 0, 0, 0)
@@ -279,7 +302,7 @@ Function.CCWrite_ReadFile {
             IfCondition LessEqual(n, 0) ThenBlock: { BreakLoop }
             total = Add(total, n)
         }
-        SetByte(buf, total, 0)
+        WRMEM_8(buf, total, 0)
         SystemCall(CCWriteSys.SYS_CLOSE, fd, 0, 0, 0, 0)
         CCWriteState.bak_len = total
         ReturnValue(buf)
@@ -337,8 +360,8 @@ Function.CCWrite_HasPrefix {
         plen = StringLength(prefix)
         i = 0
         WhileLoop LessThan(i, plen) {
-            IfCondition EqualTo(GetByte(str, i), 0) ThenBlock: { ReturnValue(0) }
-            IfCondition NotEqual(GetByte(str, i), GetByte(prefix, i)) ThenBlock: { ReturnValue(0) }
+            IfCondition EqualTo(RDMEM_8(str, i), 0) ThenBlock: { ReturnValue(0) }
+            IfCondition NotEqual(RDMEM_8(str, i), RDMEM_8(prefix, i)) ThenBlock: { ReturnValue(0) }
             i = Add(i, 1)
         }
         ReturnValue(1)
@@ -380,17 +403,17 @@ Function.CCWrite_MkdirParent {
         // Find last '/' (ASCII 47)
         i = Subtract(plen, 1)
         WhileLoop GreaterThan(i, 0) {
-            IfCondition EqualTo(GetByte(path, i), 47) ThenBlock: { BreakLoop }
+            IfCondition EqualTo(RDMEM_8(path, i), 47) ThenBlock: { BreakLoop }
             i = Subtract(i, 1)
         }
         IfCondition LessEqual(i, 0) ThenBlock: { ReturnValue(0) }
         parent = Allocate(Add(i, 1))
         j = 0
         WhileLoop LessThan(j, i) {
-            SetByte(parent, j, GetByte(path, j))
+            WRMEM_8(parent, j, RDMEM_8(path, j))
             j = Add(j, 1)
         }
-        SetByte(parent, i, 0)
+        WRMEM_8(parent, i, 0)
         SystemCall(CCWriteSys.SYS_MKDIR, parent, 493, 0, 0, 0)   // 0755
         Deallocate(parent, Add(i, 1))
     }
@@ -407,8 +430,8 @@ Function.CCWrite_Do {
         IfCondition EqualTo(path, 0) ThenBlock: {
             msg = "missing path — use an absolute path like /home/user/file.txt or /mnt/c/Users/..."
             i = 0
-            WhileLoop LessThan(i, StringLength(msg)) { SetByte(err_buf, i, GetByte(msg, i))  i = Add(i, 1) }
-            SetByte(err_buf, StringLength(msg), 0)
+            WhileLoop LessThan(i, StringLength(msg)) { WRMEM_8(err_buf, i, RDMEM_8(msg, i))  i = Add(i, 1) }
+            WRMEM_8(err_buf, StringLength(msg), 0)
             ReturnValue(-1)
         }
         IfCondition EqualTo(content, 0) ThenBlock: { content = "" }
@@ -420,13 +443,13 @@ Function.CCWrite_Do {
             cs = NumberToString(clen)
             msg2 = " bytes). Split into multiple Write calls of <=500 lines each and write them sequentially."
             i = 0
-            WhileLoop LessThan(i, StringLength(msg1)) { SetByte(err_buf, i, GetByte(msg1, i))  i = Add(i, 1) }
+            WhileLoop LessThan(i, StringLength(msg1)) { WRMEM_8(err_buf, i, RDMEM_8(msg1, i))  i = Add(i, 1) }
             j = 0
-            WhileLoop LessThan(j, StringLength(cs)) { SetByte(err_buf, Add(i, j), GetByte(cs, j))  j = Add(j, 1) }
+            WhileLoop LessThan(j, StringLength(cs)) { WRMEM_8(err_buf, Add(i, j), RDMEM_8(cs, j))  j = Add(j, 1) }
             i = Add(i, j)
             j = 0
-            WhileLoop LessThan(j, StringLength(msg2)) { SetByte(err_buf, Add(i, j), GetByte(msg2, j))  j = Add(j, 1) }
-            SetByte(err_buf, Add(i, j), 0)
+            WhileLoop LessThan(j, StringLength(msg2)) { WRMEM_8(err_buf, Add(i, j), RDMEM_8(msg2, j))  j = Add(j, 1) }
+            WRMEM_8(err_buf, Add(i, j), 0)
             ReturnValue(-1)
         }
 
@@ -434,10 +457,10 @@ Function.CCWrite_Do {
         IfCondition EqualTo(CCWrite_IsSystemPath(path), 1) ThenBlock: {
             msg = "Blocked: writing to OS system directory is not allowed: "
             i = 0
-            WhileLoop LessThan(i, StringLength(msg)) { SetByte(err_buf, i, GetByte(msg, i))  i = Add(i, 1) }
+            WhileLoop LessThan(i, StringLength(msg)) { WRMEM_8(err_buf, i, RDMEM_8(msg, i))  i = Add(i, 1) }
             j = 0
-            WhileLoop LessThan(j, StringLength(path)) { SetByte(err_buf, Add(i, j), GetByte(path, j))  j = Add(j, 1) }
-            SetByte(err_buf, Add(i, j), 0)
+            WhileLoop LessThan(j, StringLength(path)) { WRMEM_8(err_buf, Add(i, j), RDMEM_8(path, j))  j = Add(j, 1) }
+            WRMEM_8(err_buf, Add(i, j), 0)
             ReturnValue(-1)
         }
 
@@ -465,25 +488,25 @@ Function.CCWrite_Do {
             IfCondition EqualTo(errno_val, 20) ThenBlock: { hint = "a component of the path is not a directory" }
             prefix = "open failed (errno="
             i = 0
-            WhileLoop LessThan(i, StringLength(prefix)) { SetByte(err_buf, i, GetByte(prefix, i))  i = Add(i, 1) }
+            WhileLoop LessThan(i, StringLength(prefix)) { WRMEM_8(err_buf, i, RDMEM_8(prefix, i))  i = Add(i, 1) }
             ens = NumberToString(errno_val)
             j = 0
-            WhileLoop LessThan(j, StringLength(ens)) { SetByte(err_buf, Add(i, j), GetByte(ens, j))  j = Add(j, 1) }
+            WhileLoop LessThan(j, StringLength(ens)) { WRMEM_8(err_buf, Add(i, j), RDMEM_8(ens, j))  j = Add(j, 1) }
             i = Add(i, j)
             sep = " "
             j = 0
-            WhileLoop LessThan(j, StringLength(sep)) { SetByte(err_buf, Add(i, j), GetByte(sep, j))  j = Add(j, 1) }
+            WhileLoop LessThan(j, StringLength(sep)) { WRMEM_8(err_buf, Add(i, j), RDMEM_8(sep, j))  j = Add(j, 1) }
             i = Add(i, j)
             j = 0
-            WhileLoop LessThan(j, StringLength(hint)) { SetByte(err_buf, Add(i, j), GetByte(hint, j))  j = Add(j, 1) }
+            WhileLoop LessThan(j, StringLength(hint)) { WRMEM_8(err_buf, Add(i, j), RDMEM_8(hint, j))  j = Add(j, 1) }
             i = Add(i, j)
-            SetByte(err_buf, i, 58)  // ':'
+            WRMEM_8(err_buf, i, 58)  // ':'
             i = Add(i, 1)
-            SetByte(err_buf, i, 32)  // ' '
+            WRMEM_8(err_buf, i, 32)  // ' '
             i = Add(i, 1)
             j = 0
-            WhileLoop LessThan(j, StringLength(path)) { SetByte(err_buf, Add(i, j), GetByte(path, j))  j = Add(j, 1) }
-            SetByte(err_buf, Add(i, j), 0)
+            WhileLoop LessThan(j, StringLength(path)) { WRMEM_8(err_buf, Add(i, j), RDMEM_8(path, j))  j = Add(j, 1) }
+            WRMEM_8(err_buf, Add(i, j), 0)
             ReturnValue(-1)
         }
 
@@ -509,7 +532,10 @@ Function.CCWrite_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", error_msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -523,7 +549,10 @@ Function.CCWrite_SendResult {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 1)
         IfCondition NotEqual(content, 0) ThenBlock: { JSON.SetString(resp, "content", content) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -536,7 +565,14 @@ Function.CCWrite_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -567,7 +603,7 @@ Function.CCWrite_HandleRequest {
                 CCWrite_SendError(client_fd, id, "missing required arguments (path, content)")  ReturnValue(0)
             }
             err_buf = Allocate(256)
-            SetByte(err_buf, 0, 0)
+            WRMEM_8(err_buf, 0, 0)
             written = CCWrite_Do(validated, err_buf)
             IfCondition LessThan(written, 0) ThenBlock: {
                 CCWrite_SendError(client_fd, id, err_buf)
@@ -603,6 +639,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCWrite_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

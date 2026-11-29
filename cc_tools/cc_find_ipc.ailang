@@ -55,6 +55,29 @@ FixedPool.CCFindConfig {
     "max_depth":    Initialize=20, CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // RESULT BUFFER
 // =============================================================================
@@ -82,7 +105,7 @@ Function.CCFind_AppendByte {
     Input: b: Integer
     Body: {
         IfCondition LessThan(CCFindState.result_pos, CCFindConst.RESULT_CAP) ThenBlock: {
-            SetByte(CCFindState.result_buf, CCFindState.result_pos, b)
+            WRMEM_8(CCFindState.result_buf, CCFindState.result_pos, b)
             CCFindState.result_pos = Add(CCFindState.result_pos, 1)
         } ElseBlock: {
             CCFindState.truncated = 1
@@ -108,7 +131,7 @@ Function.CCFind_StrContains {
             match = 1
             j = 0
             WhileLoop LessThan(j, nlen) {
-                IfCondition NotEqual(GetByte(haystack, Add(i, j)), GetByte(needle, j)) ThenBlock: {
+                IfCondition NotEqual(RDMEM_8(haystack, Add(i, j)), RDMEM_8(needle, j)) ThenBlock: {
                     match = 0
                     BreakLoop
                 }
@@ -128,10 +151,10 @@ Function.CCFind_GlobMatch {
     Body: {
         plen = StringLength(pattern)
         slen = StringLength(str)
-        star0 = EqualTo(GetByte(pattern, 0), 42)
+        star0 = EqualTo(RDMEM_8(pattern, 0), 42)
         starN = 0
         IfCondition GreaterThan(plen, 0) ThenBlock: {
-            starN = EqualTo(GetByte(pattern, Subtract(plen, 1)), 42)
+            starN = EqualTo(RDMEM_8(pattern, Subtract(plen, 1)), 42)
         }
 
         // *mid* — substring
@@ -141,10 +164,10 @@ Function.CCFind_GlobMatch {
             mid = Allocate(Add(mid_len, 1))
             i = 0
             WhileLoop LessThan(i, mid_len) {
-                SetByte(mid, i, GetByte(pattern, Add(i, 1)))
+                WRMEM_8(mid, i, RDMEM_8(pattern, Add(i, 1)))
                 i = Add(i, 1)
             }
-            SetByte(mid, mid_len, 0)
+            WRMEM_8(mid, mid_len, 0)
             r = CCFind_StrContains(str, mid)
             Deallocate(mid, Add(mid_len, 1))
             ReturnValue(r)
@@ -156,7 +179,7 @@ Function.CCFind_GlobMatch {
             base = Subtract(slen, suf_len)
             i = 0
             WhileLoop LessThan(i, suf_len) {
-                IfCondition NotEqual(GetByte(str, Add(base, i)), GetByte(pattern, Add(i, 1))) ThenBlock: {
+                IfCondition NotEqual(RDMEM_8(str, Add(base, i)), RDMEM_8(pattern, Add(i, 1))) ThenBlock: {
                     ReturnValue(0)
                 }
                 i = Add(i, 1)
@@ -169,7 +192,7 @@ Function.CCFind_GlobMatch {
             IfCondition LessThan(slen, pre_len) ThenBlock: { ReturnValue(0) }
             i = 0
             WhileLoop LessThan(i, pre_len) {
-                IfCondition NotEqual(GetByte(str, i), GetByte(pattern, i)) ThenBlock: { ReturnValue(0) }
+                IfCondition NotEqual(RDMEM_8(str, i), RDMEM_8(pattern, i)) ThenBlock: { ReturnValue(0) }
                 i = Add(i, 1)
             }
             ReturnValue(1)
@@ -196,7 +219,7 @@ Function.CCFind_ShouldPrint {
             last_slash = -1
             i = 0
             WhileLoop LessThan(i, plen) {
-                IfCondition EqualTo(GetByte(path, i), 47) ThenBlock: { last_slash = i }
+                IfCondition EqualTo(RDMEM_8(path, i), 47) ThenBlock: { last_slash = i }
                 i = Add(i, 1)
             }
             fname_start = Add(last_slash, 1)
@@ -204,10 +227,10 @@ Function.CCFind_ShouldPrint {
             fname = Allocate(Add(fname_len, 1))
             i = 0
             WhileLoop LessThan(i, fname_len) {
-                SetByte(fname, i, GetByte(path, Add(fname_start, i)))
+                WRMEM_8(fname, i, RDMEM_8(path, Add(fname_start, i)))
                 i = Add(i, 1)
             }
-            SetByte(fname, fname_len, 0)
+            WRMEM_8(fname, fname_len, 0)
             ok = CCFind_GlobMatch(fname, CCFindConfig.name_pattern)
             Deallocate(fname, Add(fname_len, 1))
             IfCondition EqualTo(ok, 0) ThenBlock: { ReturnValue(0) }
@@ -250,25 +273,25 @@ Function.CCFind_ProcessDir {
                 IfCondition GreaterThan(Add(pos, 19), n) ThenBlock: { BreakLoop }
 
                 entry = Add(dirbuf, pos)
-                reclen = Add(GetByte(entry, 16), Multiply(GetByte(entry, 17), 256))
+                reclen = Add(RDMEM_8(entry, 16), Multiply(RDMEM_8(entry, 17), 256))
                 IfCondition Or(LessThan(reclen, 19), GreaterThan(Add(pos, reclen), n)) ThenBlock: { BreakLoop }
 
-                dtype = GetByte(entry, 18)
+                dtype = RDMEM_8(entry, 18)
                 dname = Add(entry, 19)
 
                 max_namelen = Subtract(reclen, 19)
                 dname_len = 0
                 WhileLoop LessThan(dname_len, max_namelen) {
-                    IfCondition EqualTo(GetByte(dname, dname_len), 0) ThenBlock: { BreakLoop }
+                    IfCondition EqualTo(RDMEM_8(dname, dname_len), 0) ThenBlock: { BreakLoop }
                     dname_len = Add(dname_len, 1)
                 }
 
-                d0 = GetByte(dname, 0)
-                d1 = GetByte(dname, 1)
+                d0 = RDMEM_8(dname, 0)
+                d1 = RDMEM_8(dname, 1)
                 skip = 0
                 IfCondition EqualTo(d0, 46) ThenBlock: {
                     IfCondition EqualTo(d1, 0) ThenBlock: { skip = 1 }
-                    IfCondition And(EqualTo(d1, 46), EqualTo(GetByte(dname, 2), 0)) ThenBlock: { skip = 1 }
+                    IfCondition And(EqualTo(d1, 46), EqualTo(RDMEM_8(dname, 2), 0)) ThenBlock: { skip = 1 }
                 }
 
                 IfCondition EqualTo(skip, 0) ThenBlock: {
@@ -276,17 +299,17 @@ Function.CCFind_ProcessDir {
                     child_len = Add(Add(dir_len, dname_len), 2)
                     child = Allocate(child_len)
                     MemoryCopy(child, dir_path, dir_len)
-                    last_ch = GetByte(dir_path, Subtract(dir_len, 1))
+                    last_ch = RDMEM_8(dir_path, Subtract(dir_len, 1))
                     slash_pos = dir_len
                     IfCondition NotEqual(last_ch, 47) ThenBlock: {
-                        SetByte(child, dir_len, 47)
+                        WRMEM_8(child, dir_len, 47)
                         slash_pos = dir_len
                     } ElseBlock: {
                         slash_pos = Subtract(dir_len, 1)
                     }
                     name_off = Add(slash_pos, 1)
                     MemoryCopy(Add(child, name_off), dname, dname_len)
-                    SetByte(child, Add(name_off, dname_len), 0)
+                    WRMEM_8(child, Add(name_off, dname_len), 0)
 
                     is_dir = EqualTo(dtype, CCFindSys.DT_DIR)
                     // NTFS via WSL2 returns DT_UNKNOWN (0) for all entries — probe with O_DIRECTORY to detect dirs.
@@ -334,12 +357,12 @@ Function.CCFind_IsDangerousPath {
         // Block /mnt/c exactly and /mnt/c/<single component> (e.g. /mnt/c/Users, /mnt/c/Windows).
         // Allow /mnt/c/<X>/<Y>/... (4+ slashes total) — covers the actual project path.
         IfCondition EqualTo(MemCompare(path, "/mnt/c", 6), 0) ThenBlock: {
-            nc = GetByte(path, 6)
+            nc = RDMEM_8(path, 6)
             IfCondition Or(EqualTo(nc, 0), EqualTo(nc, 47)) ThenBlock: {
                 slash_count = 0
                 ci = 0
-                WhileLoop NotEqual(GetByte(path, ci), 0) {
-                    IfCondition EqualTo(GetByte(path, ci), 47) ThenBlock: {
+                WhileLoop NotEqual(RDMEM_8(path, ci), 0) {
+                    IfCondition EqualTo(RDMEM_8(path, ci), 47) ThenBlock: {
                         slash_count = Add(slash_count, 1)
                     }
                     ci = Add(ci, 1)
@@ -380,7 +403,10 @@ Function.CCFind_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -396,7 +422,10 @@ Function.CCFind_SendResult {
         JSON.SetBool(resp, "ok", 1)
         JSON.SetString(resp, "content", content)
         IfCondition EqualTo(truncated, 1) ThenBlock: { JSON.SetBool(resp, "truncated", 1) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -409,7 +438,14 @@ Function.CCFind_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -468,8 +504,8 @@ Function.CCFind_HandleRequest {
 
             type_str = UtilArgs_GetString(validated, "type")
             IfCondition NotEqual(type_str, 0) ThenBlock: {
-                IfCondition EqualTo(GetByte(type_str, 0), 102) ThenBlock: { CCFindConfig.type_filter = 1 }  // 'f'
-                IfCondition EqualTo(GetByte(type_str, 0), 100) ThenBlock: { CCFindConfig.type_filter = 2 }  // 'd'
+                IfCondition EqualTo(RDMEM_8(type_str, 0), 102) ThenBlock: { CCFindConfig.type_filter = 1 }  // 'f'
+                IfCondition EqualTo(RDMEM_8(type_str, 0), 100) ThenBlock: { CCFindConfig.type_filter = 2 }  // 'd'
             }
 
             depth_str = UtilArgs_GetString(validated, "maxdepth")
@@ -498,7 +534,7 @@ Function.CCFind_HandleRequest {
             CCFind_ProcessDir(path, 0)
 
             // NUL-terminate result (RESULT_CAP+1 allocated so this is always safe)
-            SetByte(CCFindState.result_buf, CCFindState.result_pos, 0)
+            WRMEM_8(CCFindState.result_buf, CCFindState.result_pos, 0)
 
             content = CCFindState.result_buf
             IfCondition EqualTo(CCFindState.result_count, 0) ThenBlock: {
@@ -541,6 +577,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCFind_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

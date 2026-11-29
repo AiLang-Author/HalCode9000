@@ -56,6 +56,28 @@ FixedPool.CCLsMailbox {
     "buf":           Initialize=0, CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
 Function.CCLs_BuildSchema {
     Output: Address
     Body: {
@@ -73,8 +95,8 @@ Function.CCLs_Run {
     Input: out_exitcode_ptr: Address
     Output: Address
     Body: {
-        StoreValue(out_truncated_ptr, 0, "dword")
-        StoreValue(out_exitcode_ptr, 0, "dword")
+        WRMEM_32(out_truncated_ptr, 0)
+        WRMEM_32(out_exitcode_ptr, 0)
 
         // ----- PATH SAFETY GUARD -----
         // Reject paths that would cause an unbounded filesystem walk (WSL2 /mnt/c hang).
@@ -87,12 +109,12 @@ Function.CCLs_Run {
         
         IfCondition GreaterEqual(StringLength(path), 6) ThenBlock: {
             match = 1
-            IfCondition NotEqual(GetByte(path, 0), 47) ThenBlock: { match = 0 } // /
-            IfCondition NotEqual(GetByte(path, 1), 109) ThenBlock: { match = 0 } // m
-            IfCondition NotEqual(GetByte(path, 2), 110) ThenBlock: { match = 0 } // n
-            IfCondition NotEqual(GetByte(path, 3), 116) ThenBlock: { match = 0 } // t
-            IfCondition NotEqual(GetByte(path, 4), 47) ThenBlock: { match = 0 } // /
-            IfCondition NotEqual(GetByte(path, 5), 99) ThenBlock: { match = 0 } // c
+            IfCondition NotEqual(RDMEM_8(path, 0), 47) ThenBlock: { match = 0 } // /
+            IfCondition NotEqual(RDMEM_8(path, 1), 109) ThenBlock: { match = 0 } // m
+            IfCondition NotEqual(RDMEM_8(path, 2), 110) ThenBlock: { match = 0 } // n
+            IfCondition NotEqual(RDMEM_8(path, 3), 116) ThenBlock: { match = 0 } // t
+            IfCondition NotEqual(RDMEM_8(path, 4), 47) ThenBlock: { match = 0 } // /
+            IfCondition NotEqual(RDMEM_8(path, 5), 99) ThenBlock: { match = 0 } // c
             IfCondition EqualTo(match, 1) ThenBlock: { blocked = 1 }
         }
         
@@ -103,20 +125,20 @@ Function.CCLs_Run {
         pf = Allocate(8)
         pr = SystemCall(CCLsSys.SYS_PIPE, pf, 0, 0, 0, 0)
         IfCondition LessThan(pr, 0) ThenBlock: { Deallocate(pf, 8)  ReturnValue(0) }
-        pipe_r = Dereference(pf, "dword")
-        pipe_w = Dereference(Add(pf, 4), "dword")
+        pipe_r = RDMEM_32(pf)
+        pipe_w = RDMEM_32(pf, 4)
         Deallocate(pf, 8)
 
         // argv: ["/bin/ls", "-la"|"-l", path, NULL]   (4 entries)
         argv = Allocate(32)
-        StoreValue(Add(argv, 0), "/bin/ls")
+        WRMEM_64(argv, 0, "/bin/ls")
         IfCondition EqualTo(all_flag, 1) ThenBlock: {
-            StoreValue(Add(argv, 8), "-la")
+            WRMEM_64(argv, 8, "-la")
         } ElseBlock: {
-            StoreValue(Add(argv, 8), "-l")
+            WRMEM_64(argv, 8, "-l")
         }
-        StoreValue(Add(argv, 16), path)
-        StoreValue(Add(argv, 24), 0)
+        WRMEM_64(argv, 16, path)
+        WRMEM_64(argv, 24, 0)
 
         pid = SystemCall(CCLsSys.SYS_FORK, 0, 0, 0, 0, 0)
         IfCondition LessThan(pid, 0) ThenBlock: {
@@ -141,7 +163,7 @@ Function.CCLs_Run {
         WhileLoop 1 {
             free_room = Subtract(CCLsConst.MAX_OUTPUT, used)
             IfCondition LessEqual(free_room, 0) ThenBlock: {
-                StoreValue(out_truncated_ptr, 1, "dword")
+                WRMEM_32(out_truncated_ptr, 1)
                 WhileLoop 1 {
                     dn = SystemCall(CCLsSys.SYS_READ, pipe_r, chunk, CCLsConst.READ_CHUNK, 0, 0)
                     IfCondition LessEqual(dn, 0) ThenBlock: { BreakLoop }
@@ -154,20 +176,20 @@ Function.CCLs_Run {
             IfCondition LessEqual(n, 0) ThenBlock: { BreakLoop }
             i = 0
             WhileLoop LessThan(i, n) {
-                SetByte(CCLsMailbox.buf, Add(used, i), GetByte(chunk, i))
+                WRMEM_8(CCLsMailbox.buf, Add(used, i), RDMEM_8(chunk, i))
                 i = Add(i, 1)
             }
             used = Add(used, n)
         }
-        SetByte(CCLsMailbox.buf, used, 0)
+        WRMEM_8(CCLsMailbox.buf, used, 0)
         Deallocate(chunk, CCLsConst.READ_CHUNK)
         SystemCall(CCLsSys.SYS_CLOSE, pipe_r, 0, 0, 0, 0)
 
         // Capture exit status
         status_buf = Allocate(8)
-        StoreValue(status_buf, 0)
+        WRMEM_64(status_buf, 0)
         SystemCall(CCLsSys.SYS_WAIT4, pid, status_buf, 0, 0, 0)
-        exit_code = Dereference(status_buf, "dword")
+        exit_code = RDMEM_32(status_buf)
         Deallocate(status_buf, 8)
         Deallocate(argv, 32)
 
@@ -176,22 +198,22 @@ Function.CCLs_Run {
         // Build the result in the mailbox buffer by shifting content right.
         ec_str = Allocate(16)
         // Build "exit=" prefix
-        SetByte(ec_str, 0, 101)  // 'e'
-        SetByte(ec_str, 1, 120)  // 'x'
-        SetByte(ec_str, 2, 105)  // 'i'
-        SetByte(ec_str, 3, 116)  // 't'
-        SetByte(ec_str, 4, 61)   // '='
+        WRMEM_8(ec_str, 0, 101)  // 'e'
+        WRMEM_8(ec_str, 1, 120)  // 'x'
+        WRMEM_8(ec_str, 2, 105)  // 'i'
+        WRMEM_8(ec_str, 3, 116)  // 't'
+        WRMEM_8(ec_str, 4, 61)   // '='
         ec_pos = 5
         ec_val = exit_code
         // Convert exit code to decimal digits (max 255 = 3 digits)
         digits = Allocate(4)
         dcount = 0
         IfCondition EqualTo(ec_val, 0) ThenBlock: {
-            SetByte(digits, 0, 48) // '0'
+            WRMEM_8(digits, 0, 48) // '0'
             dcount = 1
         } ElseBlock: {
             WhileLoop GreaterThan(ec_val, 0) {
-                SetByte(digits, dcount, Add(Modulo(ec_val, 10), 48))
+                WRMEM_8(digits, dcount, Add(Modulo(ec_val, 10), 48))
                 dcount = Add(dcount, 1)
                 ec_val = Divide(ec_val, 10)
             }
@@ -199,14 +221,14 @@ Function.CCLs_Run {
         // Reverse digits
         di = 0
         WhileLoop LessThan(di, dcount) {
-            SetByte(ec_str, Add(ec_pos, di), GetByte(digits, Subtract(Subtract(dcount, 1), di)))
+            WRMEM_8(ec_str, Add(ec_pos, di), RDMEM_8(digits, Subtract(Subtract(dcount, 1), di)))
             di = Add(di, 1)
         }
         Deallocate(digits, 4)
         ec_pos = Add(ec_pos, dcount)
-        SetByte(ec_str, ec_pos, 10) // '\n'
+        WRMEM_8(ec_str, ec_pos, 10) // '\n'
         ec_pos = Add(ec_pos, 1)
-        SetByte(ec_str, ec_pos, 0)
+        WRMEM_8(ec_str, ec_pos, 0)
         ec_len = ec_pos
 
         // If mailbox has content, we need to shift it right to make room for exit code line
@@ -219,33 +241,33 @@ Function.CCLs_Run {
             WhileLoop GreaterThan(shift_i, 0) {
                 shifted = Add(shift_i, ec_len)
                 IfCondition LessThan(shifted, CCLsConst.MAX_OUTPUT) ThenBlock: {
-                    SetByte(CCLsMailbox.buf, shifted, GetByte(CCLsMailbox.buf, Subtract(shift_i, 1)))
+                    WRMEM_8(CCLsMailbox.buf, shifted, RDMEM_8(CCLsMailbox.buf, Subtract(shift_i, 1)))
                 }
                 shift_i = Subtract(shift_i, 1)
             }
             // Copy exit code prefix into the now-free space at offset 0
             copy_i = 0
             WhileLoop LessThan(copy_i, ec_len) {
-                SetByte(CCLsMailbox.buf, copy_i, GetByte(ec_str, copy_i))
+                WRMEM_8(CCLsMailbox.buf, copy_i, RDMEM_8(ec_str, copy_i))
                 copy_i = Add(copy_i, 1)
             }
             total_used = Add(used, ec_len)
             IfCondition GreaterEqual(total_used, CCLsConst.MAX_OUTPUT) ThenBlock: {
                 total_used = Subtract(CCLsConst.MAX_OUTPUT, 1)
-                StoreValue(out_truncated_ptr, 1, "dword")
+                WRMEM_32(out_truncated_ptr, 1)
             }
-            SetByte(CCLsMailbox.buf, total_used, 0)
+            WRMEM_8(CCLsMailbox.buf, total_used, 0)
         } ElseBlock: {
             // No ls output — just store the exit code line
             copy_i = 0
             WhileLoop LessThan(copy_i, ec_len) {
-                SetByte(CCLsMailbox.buf, copy_i, GetByte(ec_str, copy_i))
+                WRMEM_8(CCLsMailbox.buf, copy_i, RDMEM_8(ec_str, copy_i))
                 copy_i = Add(copy_i, 1)
             }
-            SetByte(CCLsMailbox.buf, ec_len, 0)
+            WRMEM_8(CCLsMailbox.buf, ec_len, 0)
         }
 
-        StoreValue(out_exitcode_ptr, exit_code, "dword")
+        WRMEM_32(out_exitcode_ptr, exit_code)
         Deallocate(ec_str, 16)
         ReturnValue(CCLsMailbox.buf)
     }
@@ -261,7 +283,10 @@ Function.CCLs_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", error_msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -277,7 +302,10 @@ Function.CCLs_SendResult {
         JSON.SetBool(resp, "ok", 1)
         IfCondition NotEqual(content, 0) ThenBlock: { JSON.SetString(resp, "content", content) }
         IfCondition EqualTo(truncated, 1) ThenBlock: { JSON.SetBool(resp, "truncated", 1) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -290,7 +318,14 @@ Function.CCLs_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -324,12 +359,12 @@ Function.CCLs_HandleRequest {
             path = UtilArgs_GetString(validated, "path")
             all_flag = UtilArgs_GetBool(validated, "all")
             trunc_holder = Allocate(8)
-            StoreValue(trunc_holder, 0, "dword")
+            WRMEM_32(trunc_holder, 0)
             ec_holder = Allocate(8)
-            StoreValue(ec_holder, 0, "dword")
+            WRMEM_32(ec_holder, 0)
             content = CCLs_Run(path, all_flag, trunc_holder, ec_holder)
-            truncated = Dereference(trunc_holder, "dword")
-            exit_code = Dereference(ec_holder, "dword")
+            truncated = RDMEM_32(trunc_holder)
+            exit_code = RDMEM_32(ec_holder)
             Deallocate(trunc_holder, 8)
             Deallocate(ec_holder, 8)
             IfCondition EqualTo(content, 0) ThenBlock: {
@@ -340,7 +375,7 @@ Function.CCLs_HandleRequest {
                 li = 0
                 llen = StringLength(content)
                 WhileLoop LessThan(li, llen) {
-                    IfCondition EqualTo(GetByte(content, li), 10) ThenBlock: {
+                    IfCondition EqualTo(RDMEM_8(content, li), 10) ThenBlock: {
                         IfCondition EqualTo(seen_nl, 1) ThenBlock: { lines = Add(lines, 1) }
                         seen_nl = 1
                     }
@@ -389,6 +424,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCLs_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

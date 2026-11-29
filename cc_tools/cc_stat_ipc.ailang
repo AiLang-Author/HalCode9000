@@ -45,6 +45,29 @@ FixedPool.CCStatState {
     "oct_buf":   Initialize=0,  CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // OUTPUT HELPERS (write to CCStatState.out_buf at out_pos)
 // =============================================================================
@@ -71,7 +94,7 @@ Function.CCStat_AppendInt {
         ndig = 0
         n = num
         WhileLoop GreaterThan(n, 0) {
-            SetByte(tmp, ndig, Add(48, Modulo(n, 10)))
+            WRMEM_8(tmp, ndig, Add(48, Modulo(n, 10)))
             ndig = Add(ndig, 1)
             n = Divide(n, 10)
         }
@@ -79,7 +102,7 @@ Function.CCStat_AppendInt {
         WhileLoop GreaterEqual(i, 0) {
             avail = Subtract(CCStatConst.OUT_CAP, CCStatState.out_pos)
             IfCondition GreaterThan(avail, 0) ThenBlock: {
-                SetByte(CCStatState.out_buf, CCStatState.out_pos, GetByte(tmp, i))
+                WRMEM_8(CCStatState.out_buf, CCStatState.out_pos, RDMEM_8(tmp, i))
                 CCStatState.out_pos = Add(CCStatState.out_pos, 1)
             }
             i = Subtract(i, 1)
@@ -99,9 +122,9 @@ Function.CCStat_U32 {
     Output: Integer
     Body: {
         p = Add(buf, off)
-        v = Add(GetByte(p, 0), Multiply(GetByte(p, 1), 256))
-        v = Add(v, Multiply(GetByte(p, 2), 65536))
-        v = Add(v, Multiply(GetByte(p, 3), 16777216))
+        v = Add(RDMEM_8(p, 0), Multiply(RDMEM_8(p, 1), 256))
+        v = Add(v, Multiply(RDMEM_8(p, 2), 65536))
+        v = Add(v, Multiply(RDMEM_8(p, 3), 16777216))
         ReturnValue(v)
     }
 }
@@ -113,9 +136,9 @@ Function.CCStat_U64 {
     Output: Integer
     Body: {
         p = Add(buf, off)
-        v = Add(GetByte(p, 0), Multiply(GetByte(p, 1), 256))
-        v = Add(v, Multiply(GetByte(p, 2), 65536))
-        v = Add(v, Multiply(GetByte(p, 3), 16777216))
+        v = Add(RDMEM_8(p, 0), Multiply(RDMEM_8(p, 1), 256))
+        v = Add(v, Multiply(RDMEM_8(p, 2), 65536))
+        v = Add(v, Multiply(RDMEM_8(p, 3), 16777216))
         ReturnValue(v)
     }
 }
@@ -132,7 +155,7 @@ Function.CCStat_BuildPerms {
         IfCondition EqualTo(ft, CCStatSys.S_IFBLK)  ThenBlock: { tc = 98  }
         IfCondition EqualTo(ft, CCStatSys.S_IFIFO)  ThenBlock: { tc = 112 }
         IfCondition EqualTo(ft, CCStatSys.S_IFSOCK) ThenBlock: { tc = 115 }
-        SetByte(CCStatState.perm_buf, 0, tc)
+        WRMEM_8(CCStatState.perm_buf, 0, tc)
         bits = BitwiseAnd(mode, 511)
         i = 0
         WhileLoop LessThan(i, 9) {
@@ -144,10 +167,10 @@ Function.CCStat_BuildPerms {
                 IfCondition EqualTo(goff, 1) ThenBlock: { ch = 119 }
                 IfCondition EqualTo(goff, 2) ThenBlock: { ch = 120 }
             }
-            SetByte(CCStatState.perm_buf, Add(i, 1), ch)
+            WRMEM_8(CCStatState.perm_buf, Add(i, 1), ch)
             i = Add(i, 1)
         }
-        SetByte(CCStatState.perm_buf, 10, 0)
+        WRMEM_8(CCStatState.perm_buf, 10, 0)
     }
 }
 
@@ -157,12 +180,12 @@ Function.CCStat_BuildOctal {
     Body: {
         bits = BitwiseAnd(mode, 511)
         special = BitwiseAnd(RightShift(mode, 9), 7)
-        SetByte(CCStatState.oct_buf, 0, 48)
-        SetByte(CCStatState.oct_buf, 1, Add(48, special))
-        SetByte(CCStatState.oct_buf, 2, Add(48, BitwiseAnd(RightShift(bits, 6), 7)))
-        SetByte(CCStatState.oct_buf, 3, Add(48, BitwiseAnd(RightShift(bits, 3), 7)))
-        SetByte(CCStatState.oct_buf, 4, Add(48, BitwiseAnd(bits, 7)))
-        SetByte(CCStatState.oct_buf, 5, 0)
+        WRMEM_8(CCStatState.oct_buf, 0, 48)
+        WRMEM_8(CCStatState.oct_buf, 1, Add(48, special))
+        WRMEM_8(CCStatState.oct_buf, 2, Add(48, BitwiseAnd(RightShift(bits, 6), 7)))
+        WRMEM_8(CCStatState.oct_buf, 3, Add(48, BitwiseAnd(RightShift(bits, 3), 7)))
+        WRMEM_8(CCStatState.oct_buf, 4, Add(48, BitwiseAnd(bits, 7)))
+        WRMEM_8(CCStatState.oct_buf, 5, 0)
     }
 }
 
@@ -210,7 +233,7 @@ Function.CCStat_DoStat {
         CCStat_AppendStr("UID:   ")  CCStat_AppendInt(uid)             CCStat_AppendStr("\n")
         CCStat_AppendStr("GID:   ")  CCStat_AppendInt(gid)             CCStat_AppendStr("\n")
         CCStat_AppendStr("mtime: ")  CCStat_AppendInt(mtime)           CCStat_AppendStr("\n")
-        SetByte(CCStatState.out_buf, CCStatState.out_pos, 0)
+        WRMEM_8(CCStatState.out_buf, CCStatState.out_pos, 0)
         ReturnValue(1)
     }
 }
@@ -238,7 +261,10 @@ Function.CCStat_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -252,7 +278,10 @@ Function.CCStat_SendResult {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 1)
         JSON.SetString(resp, "content", content)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -265,7 +294,14 @@ Function.CCStat_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -348,6 +384,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCStat_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

@@ -60,7 +60,7 @@ Function.CCMcp_GetArg {
         off = 0
         WhileLoop LessThan(cur, target_index) {
             WhileLoop LessThan(off, n) {
-                ch  = GetByte(buf, off)
+                ch  = RDMEM_8(buf, off)
                 off = Add(off, 1)
                 IfCondition EqualTo(ch, 0) ThenBlock: { BreakLoop }
             }
@@ -73,7 +73,7 @@ Function.CCMcp_GetArg {
         start = off
         len   = 0
         WhileLoop LessThan(off, n) {
-            ch  = GetByte(buf, off)
+            ch  = RDMEM_8(buf, off)
             IfCondition EqualTo(ch, 0) ThenBlock: { BreakLoop }
             len = Add(len, 1)
             off = Add(off, 1)
@@ -85,11 +85,11 @@ Function.CCMcp_GetArg {
         out = Allocate(Add(len, 1))
         i   = 0
         WhileLoop LessThan(i, len) {
-            ch = GetByte(buf, Add(start, i))
-            SetByte(out, i, ch)
+            ch = RDMEM_8(buf, Add(start, i))
+            WRMEM_8(out, i, ch)
             i  = Add(i, 1)
         }
-        SetByte(out, len, 0)
+        WRMEM_8(out, len, 0)
         Deallocate(buf, 4096)
         ReturnValue(out)
     }
@@ -110,8 +110,8 @@ Function.MCP_WriteFrame {
         body_len = StringLength(body)
         SystemCall(MCPSys.SYS_WRITE, fd, body, body_len, 0, 0)
         nl = Allocate(2)
-        SetByte(nl, 0, 10)
-        SetByte(nl, 1, 0)
+        WRMEM_8(nl, 0, 10)
+        WRMEM_8(nl, 1, 0)
         SystemCall(MCPSys.SYS_WRITE, fd, nl, 1, 0, 0)
     }
 }
@@ -133,7 +133,7 @@ Function.MCP_ReadFrame {
                 IfCondition EqualTo(used, 0) ThenBlock: { ReturnValue(0) }
                 BreakLoop
             }
-            b = GetByte(one, 0)
+            b = RDMEM_8(one, 0)
             IfCondition EqualTo(b, 10) ThenBlock: { BreakLoop }
             IfCondition EqualTo(b, 13) ThenBlock: { ContinueLoop }
 
@@ -147,11 +147,11 @@ Function.MCP_ReadFrame {
                 buf = new_buf
                 cap = new_cap
             }
-            SetByte(buf, used, b)
+            WRMEM_8(buf, used, b)
             used = Add(used, 1)
         }
 
-        SetByte(buf, used, 0)
+        WRMEM_8(buf, used, 0)
         ReturnValue(buf)
     }
 }
@@ -251,6 +251,7 @@ Function.HC_CallTool {
         envelope = StringConcat("{\"method\":\"call\",\"id\":\"1\",\"args\":", args_json)
         envelope = StringConcat(envelope, "}")
         PlatformIPC_SendMsg(fd, envelope)
+        Deallocate(envelope, Add(StringLength(envelope), 1))
 
         resp_str = PlatformIPC_RecvMsg(fd)
         PlatformIPC_Close(fd)
@@ -284,6 +285,7 @@ Function.HC_PollPgmem {
         envelope = StringConcat("{\"method\":\"call\",\"id\":\"1\",\"args\":", pg_args)
         envelope = StringConcat(envelope, "}")
         PlatformIPC_SendMsg(fd, envelope)
+        Deallocate(envelope, Add(StringLength(envelope), 1))
 
         resp_str = PlatformIPC_RecvMsg(fd)
         PlatformIPC_Close(fd)
@@ -348,8 +350,8 @@ Function.Tool_DeepSeek {
         result = 0
         WhileLoop LessThan(poll_i, 60) {
             ts = Allocate(16)
-            StoreValue(ts, 2)
-            StoreValue(Add(ts, 8), 0)
+            WRMEM_64(ts, 2)
+            WRMEM_64(ts, 8, 0)
             SystemCall(MCPSys.SYS_NANOSLEEP, ts, 0, 0, 0, 0)
             Deallocate(ts, 16)
 
@@ -398,6 +400,9 @@ Function.Tool_Relmem {
         }
         args_json = JSON.SerializeObject(args_obj)
         content   = HC_CallTool("@halcode/Relmem", args_json, 30000)
+        IfCondition NotEqual(args_json, 0) ThenBlock: {
+            Deallocate(args_json, Add(StringLength(args_json), 1))
+        }
         IfCondition EqualTo(content, 0) ThenBlock: {
             MCP_WriteToolError(id, "Relmem daemon unavailable — is HalCode9000 running?")
         } ElseBlock: {
@@ -446,11 +451,13 @@ Function.CCMcp_SendError {
             resp    = StringConcat(resp, esc)
             resp    = StringConcat(resp, "\"}")
             PlatformIPC_SendMsg(client_fd, resp)
+            Deallocate(resp, Add(StringLength(resp), 1))
             ReturnValue(0)
         }
         resp = StringConcat("{\"method\":\"result\",\"ok\":false,\"error\":\"", esc)
         resp = StringConcat(resp, "\"}")
         PlatformIPC_SendMsg(client_fd, resp)
+        Deallocate(resp, Add(StringLength(resp), 1))
     }
 }
 
@@ -469,11 +476,13 @@ Function.CCMcp_SendResult {
             resp   = StringConcat(resp, esc_c)
             resp   = StringConcat(resp, "\"}")
             PlatformIPC_SendMsg(client_fd, resp)
+            Deallocate(resp, Add(StringLength(resp), 1))
             ReturnValue(0)
         }
         resp = StringConcat("{\"method\":\"result\",\"ok\":true,\"content\":\"", esc_c)
         resp = StringConcat(resp, "\"}")
         PlatformIPC_SendMsg(client_fd, resp)
+        Deallocate(resp, Add(StringLength(resp), 1))
     }
 }
 
@@ -484,6 +493,7 @@ Function.CCMcp_SendSchema {
         resp = StringConcat("{\"method\":\"schema_response\",\"schema\":", schema_str)
         resp = StringConcat(resp, "}")
         PlatformIPC_SendMsg(client_fd, resp)
+        Deallocate(resp, Add(StringLength(resp), 1))
     }
 }
 
@@ -546,7 +556,10 @@ Function.CCMcp_RunDaemon {
                     req = PlatformIPC_RecvMsg(client_fd)
                     IfCondition EqualTo(req, 0) ThenBlock: { done = 1 }
                     IfCondition NotEqual(req, 0) ThenBlock: {
-                        CCMcp_HandleRequest(client_fd, req)
+                        IfCondition NotEqual(req, -1) ThenBlock: {
+                            CCMcp_HandleRequest(client_fd, req)
+                            Deallocate(req, Add(StringLength(req), 1))
+                        }
                     }
                 }
                 IfCondition NotEqual(client_fd, CCMcpState.listen_fd) ThenBlock: {

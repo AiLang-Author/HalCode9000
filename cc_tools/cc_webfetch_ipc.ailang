@@ -42,6 +42,28 @@ FixedPool.CCWfMailbox {
     "used":          Initialize=0, CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
 Function.CCWf_BuildSchema {
     Output: Address
     Body: {
@@ -56,7 +78,7 @@ Function.CCWf_Do {
     Input: out_truncated_ptr: Address
     Output: Address
     Body: {
-        StoreValue(out_truncated_ptr, 0, "dword")
+        WRMEM_32(out_truncated_ptr, 0)
         IfCondition EqualTo(url, 0) ThenBlock: { ReturnValue(0) }
         
         // SLOT MAILBOX PATTERN: Stream directly into the pre-allocated static buffer
@@ -69,7 +91,7 @@ Function.CCWf_Do {
             rem = Subtract(CCWfConst.MAX_OUTPUT, CCWfMailbox.used)
             IfCondition LessEqual(rem, 0) ThenBlock: {
                 stream_done = 1
-                StoreValue(out_truncated_ptr, 1, "dword")
+                WRMEM_32(out_truncated_ptr, 1)
                 ContinueLoop
             }
             chunk_ptr = Add(CCWfMailbox.buf, CCWfMailbox.used)
@@ -80,24 +102,24 @@ Function.CCWf_Do {
                 // Sanitize raw binary/control bytes to prevent API disconnects
                 _i = 0
                 WhileLoop LessThan(_i, n) {
-                    _b = GetByte(chunk_ptr, _i)
+                    _b = RDMEM_8(chunk_ptr, _i)
                     IfCondition LessThan(_b, 32) ThenBlock: {
                         _is_safe = 0
                         IfCondition EqualTo(_b, 9)  ThenBlock: { _is_safe = 1 } // Tab
                         IfCondition EqualTo(_b, 10) ThenBlock: { _is_safe = 1 } // LF
                         IfCondition EqualTo(_b, 13) ThenBlock: { _is_safe = 1 } // CR
                         IfCondition EqualTo(_is_safe, 0) ThenBlock: {
-                            SetByte(chunk_ptr, _i, 63) // Replace with '?'
+                            WRMEM_8(chunk_ptr, _i, 63) // Replace with '?'
                         }
                     }
                     _i = Add(_i, 1)
                 }
-                SetByte(chunk_ptr, n, 10)  // ReadLineTimeout strips newlines, put it back
+                WRMEM_8(chunk_ptr, n, 10)  // ReadLineTimeout strips newlines, put it back
                 CCWfMailbox.used = Add(CCWfMailbox.used, Add(n, 1))
             }
         }
         HTTP.CloseStream(handle)
-        SetByte(CCWfMailbox.buf, CCWfMailbox.used, 0)
+        WRMEM_8(CCWfMailbox.buf, CCWfMailbox.used, 0)
         ReturnValue(CCWfMailbox.buf)
     }
 }
@@ -112,7 +134,10 @@ Function.CCWf_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", error_msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -128,7 +153,10 @@ Function.CCWf_SendResult {
         JSON.SetBool(resp, "ok", 1)
         IfCondition NotEqual(content, 0) ThenBlock: { JSON.SetString(resp, "content", content) }
         IfCondition EqualTo(truncated, 1) ThenBlock: { JSON.SetBool(resp, "truncated", 1) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -141,7 +169,14 @@ Function.CCWf_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -166,9 +201,9 @@ Function.CCWf_HandleRequest {
             }
             url = UtilArgs_GetString(validated, "url")
             trunc_holder = Allocate(8)
-            StoreValue(trunc_holder, 0, "dword")
+            WRMEM_32(trunc_holder, 0)
             content = CCWf_Do(url, trunc_holder)
-            truncated = Dereference(trunc_holder, "dword")
+            truncated = RDMEM_32(trunc_holder)
             Deallocate(trunc_holder, 8)
             IfCondition EqualTo(content, 0) ThenBlock: {
                 CCWf_SendError(client_fd, id, "fetch failed (curl spawn or empty response)")
@@ -210,6 +245,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCWf_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

@@ -30,6 +30,29 @@ FixedPool.CCSleepState {
     "running":   Initialize=1,  CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // CORE
 // =============================================================================
@@ -38,8 +61,8 @@ Function.CCSleep_Sleep {
     Input: seconds: Integer
     Body: {
         ts = Allocate(16)
-        StoreValue(Add(ts, 0), seconds)
-        StoreValue(Add(ts, 8), 0)
+        WRMEM_64(ts, 0, seconds)
+        WRMEM_64(ts, 8, 0)
         SystemCall(CCSleepSys.SYS_NANOSLEEP, ts, 0, 0, 0, 0)
         Deallocate(ts, 16)
     }
@@ -68,7 +91,10 @@ Function.CCSleep_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -82,7 +108,10 @@ Function.CCSleep_SendResult {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 1)
         JSON.SetString(resp, "content", content)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -95,7 +124,14 @@ Function.CCSleep_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -173,19 +209,19 @@ SubRoutine.Main {
             done = 0
             pfd = Allocate(16)
             WhileLoop EqualTo(done, 0) {
-                StoreValue(pfd, client_fd, "dword")
-                SetByte(pfd, 4, 1)
-                SetByte(pfd, 5, 0)
-                SetByte(pfd, 6, 0)
-                SetByte(pfd, 7, 0)
-                StoreValue(Add(pfd, 8), CCSleepState.listen_fd, "dword")
-                SetByte(pfd, 12, 1)
-                SetByte(pfd, 13, 0)
-                SetByte(pfd, 14, 0)
-                SetByte(pfd, 15, 0)
+                WRMEM_32(pfd, client_fd)
+                WRMEM_8(pfd, 4, 1)
+                WRMEM_8(pfd, 5, 0)
+                WRMEM_8(pfd, 6, 0)
+                WRMEM_8(pfd, 7, 0)
+                WRMEM_32(pfd, 8, CCSleepState.listen_fd)
+                WRMEM_8(pfd, 12, 1)
+                WRMEM_8(pfd, 13, 0)
+                WRMEM_8(pfd, 14, 0)
+                WRMEM_8(pfd, 15, 0)
                 SystemCall(CCSleepSys.SYS_POLL, pfd, 2, -1, 0, 0)
-                rev_listen = GetByte(pfd, 14)
-                rev_client = GetByte(pfd, 6)
+                rev_listen = RDMEM_8(pfd, 14)
+                rev_client = RDMEM_8(pfd, 6)
                 IfCondition NotEqual(rev_listen, 0) ThenBlock: {
                     new_fd = PlatformIPC_Accept(CCSleepState.listen_fd)
                     IfCondition GreaterEqual(new_fd, 0) ThenBlock: {
@@ -194,6 +230,7 @@ SubRoutine.Main {
                         IfCondition NotEqual(mcp_req, 0) ThenBlock: {
                             IfCondition NotEqual(mcp_req, -1) ThenBlock: {
                                 CCSleep_HandleRequest(new_fd, mcp_req)
+                                Deallocate(mcp_req, Add(StringLength(mcp_req), 1))
                             }
                         }
                         PlatformIPC_Close(new_fd)
@@ -205,6 +242,7 @@ SubRoutine.Main {
                     IfCondition NotEqual(req, 0) ThenBlock: {
                         IfCondition NotEqual(req, -1) ThenBlock: {
                             CCSleep_HandleRequest(client_fd, req)
+                            Deallocate(req, Add(StringLength(req), 1))
                         }
                     }
                 }

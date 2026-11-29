@@ -85,8 +85,8 @@ Function.CCRead_EndsWith {
 
         i = 0
         WhileLoop LessThan(i, len_suf) {
-            c1 = GetByte(str, Add(Subtract(len_str, len_suf), i))
-            c2 = GetByte(suffix, i)
+            c1 = RDMEM_8(str, Add(Subtract(len_str, len_suf), i))
+            c2 = RDMEM_8(suffix, i)
             IfCondition GreaterEqual(c1, 65) ThenBlock: {
                 IfCondition LessEqual(c1, 90) ThenBlock: { c1 = Add(c1, 32) }
             }
@@ -130,17 +130,17 @@ Function.CCRead_DoRead {
         path = UtilArgs_GetString(args, "path")
         offset = UtilArgs_GetInt(args, "offset")
         limit = UtilArgs_GetInt(args, "limit")
-        StoreValue(out_truncated_ptr, 0, "dword")
+        WRMEM_32(out_truncated_ptr, 0)
 
         IfCondition EqualTo(path, 0) ThenBlock: {
-            SetByte(err_buf, 0, 0)
+            WRMEM_8(err_buf, 0, 0)
             err_msg = "missing path"
             i = 0
             WhileLoop LessThan(i, StringLength(err_msg)) {
-                SetByte(err_buf, i, GetByte(err_msg, i))
+                WRMEM_8(err_buf, i, RDMEM_8(err_msg, i))
                 i = Add(i, 1)
             }
-            SetByte(err_buf, StringLength(err_msg), 0)
+            WRMEM_8(err_buf, StringLength(err_msg), 0)
             ReturnValue(0)
         }
 
@@ -155,15 +155,15 @@ Function.CCRead_DoRead {
             prefix = "open failed: "
             i = 0
             WhileLoop LessThan(i, StringLength(prefix)) {
-                SetByte(err_buf, i, GetByte(prefix, i))
+                WRMEM_8(err_buf, i, RDMEM_8(prefix, i))
                 i = Add(i, 1)
             }
             j = 0
             WhileLoop LessThan(j, StringLength(path)) {
-                SetByte(err_buf, Add(i, j), GetByte(path, j))
+                WRMEM_8(err_buf, Add(i, j), RDMEM_8(path, j))
                 j = Add(j, 1)
             }
-            SetByte(err_buf, Add(i, j), 0)
+            WRMEM_8(err_buf, Add(i, j), 0)
             ReturnValue(0)
         }
 
@@ -172,11 +172,11 @@ Function.CCRead_DoRead {
         mode = 0
         CCReadState.file_size = 0
         IfCondition GreaterEqual(fs, 0) ThenBlock: {
-            mode = Add(GetByte(st, 24), Multiply(GetByte(st, 25), 256))
-            CCReadState.file_size = GetByte(st, 48)
-            CCReadState.file_size = Add(CCReadState.file_size, Multiply(GetByte(st, 49), 256))
-            CCReadState.file_size = Add(CCReadState.file_size, Multiply(GetByte(st, 50), 65536))
-            CCReadState.file_size = Add(CCReadState.file_size, Multiply(GetByte(st, 51), 16777216))
+            mode = Add(RDMEM_8(st, 24), Multiply(RDMEM_8(st, 25), 256))
+            CCReadState.file_size = RDMEM_8(st, 48)
+            CCReadState.file_size = Add(CCReadState.file_size, Multiply(RDMEM_8(st, 49), 256))
+            CCReadState.file_size = Add(CCReadState.file_size, Multiply(RDMEM_8(st, 50), 65536))
+            CCReadState.file_size = Add(CCReadState.file_size, Multiply(RDMEM_8(st, 51), 16777216))
         }
         Deallocate(st, 144)
         IfCondition EqualTo(BitwiseAnd(mode, 61440), 16384) ThenBlock: {
@@ -184,15 +184,15 @@ Function.CCRead_DoRead {
             prefix = "is a directory: "
             i = 0
             WhileLoop LessThan(i, StringLength(prefix)) {
-                SetByte(err_buf, i, GetByte(prefix, i))
+                WRMEM_8(err_buf, i, RDMEM_8(prefix, i))
                 i = Add(i, 1)
             }
             j = 0
             WhileLoop LessThan(j, StringLength(path)) {
-                SetByte(err_buf, Add(i, j), GetByte(path, j))
+                WRMEM_8(err_buf, Add(i, j), RDMEM_8(path, j))
                 j = Add(j, 1)
             }
-            SetByte(err_buf, Add(i, j), 0)
+            WRMEM_8(err_buf, Add(i, j), 0)
             ReturnValue(0)
         }
 
@@ -214,7 +214,7 @@ Function.CCRead_DoRead {
             IfCondition LessEqual(n, 0) ThenBlock: { BreakLoop }
             total = Add(total, n)
         }
-        SetByte(buf, total, 0)
+        WRMEM_8(buf, total, 0)
         CCReadState.read_n = total
 
         // Try one more byte to see if there's more — if so, mark truncated.
@@ -225,7 +225,7 @@ Function.CCRead_DoRead {
                 pn = SystemCall(CCReadSys.SYS_READ, fd, probe, 1, 0, 0)
                 Deallocate(probe, 1)
                 IfCondition GreaterThan(pn, 0) ThenBlock: {
-                    StoreValue(out_truncated_ptr, 1, "dword")
+                    WRMEM_32(out_truncated_ptr, 1)
                 }
             }
         } ElseBlock: {
@@ -235,7 +235,7 @@ Function.CCRead_DoRead {
                 pn = SystemCall(CCReadSys.SYS_READ, fd, probe, 1, 0, 0)
                 Deallocate(probe, 1)
                 IfCondition GreaterThan(pn, 0) ThenBlock: {
-                    StoreValue(out_truncated_ptr, 1, "dword")
+                    WRMEM_32(out_truncated_ptr, 1)
                 }
             }
         }
@@ -371,11 +371,11 @@ Function.CCRead_HandleRequest {
                 ReturnValue(0)
             }
             err_buf = Allocate(256)
-            SetByte(err_buf, 0, 0)
+            WRMEM_8(err_buf, 0, 0)
             trunc_holder = Allocate(8)
-            StoreValue(trunc_holder, 0, "dword")
+            WRMEM_32(trunc_holder, 0)
             content = CCRead_DoRead(validated, trunc_holder, err_buf)
-            truncated = Dereference(trunc_holder, "dword")
+            truncated = RDMEM_32(trunc_holder)
             Deallocate(trunc_holder, 8)
             IfCondition EqualTo(content, 0) ThenBlock: {
                 CCRead_SendError(client_fd, id, err_buf)

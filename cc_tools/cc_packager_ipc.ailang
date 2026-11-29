@@ -56,6 +56,29 @@ FixedPool.CCPkgState {
     "out_pos":   Initialize=0,  CanChange=True
 }
 
+// Free a response built with JSON.Set*: the tags and the hash, not the
+// values. Set* stores the caller's pointers, so the values are borrowed.
+Function.Ipc_FreeShallow {
+    Input: obj: Address
+    Body: {
+        IfCondition EqualTo(obj, 0) ThenBlock: { ReturnValue(0) }
+        keys = SHash.Keys(obj)
+        count = Array.Size(keys)
+        i = 0
+        WhileLoop LessThan(i, count) {
+            key = Array.Get(keys, i)
+            tagged = SHash.Lookup(obj, key)
+            IfCondition NotEqual(tagged, Arrays.NULL) ThenBlock: {
+                IfCondition NotEqual(tagged, 0) ThenBlock: { Deallocate(tagged, 16) }
+            }
+            i = Add(i, 1)
+        }
+        SHash.DestroyKeys(keys)
+        SHash.Destroy(obj)
+    }
+}
+
+
 // =============================================================================
 // OUTPUT HELPERS — write to CCPkgState.out_buf at out_pos
 // =============================================================================
@@ -83,7 +106,7 @@ Function.CCPkg_AppendInt {
         ndig = 0
         n = num
         WhileLoop GreaterThan(n, 0) {
-            SetByte(tmp, ndig, Add(48, Modulo(n, 10)))
+            WRMEM_8(tmp, ndig, Add(48, Modulo(n, 10)))
             ndig = Add(ndig, 1)
             n = Divide(n, 10)
         }
@@ -91,7 +114,7 @@ Function.CCPkg_AppendInt {
         WhileLoop GreaterEqual(i, 0) {
             avail = Subtract(CCPkgConst.OUT_CAP, CCPkgState.out_pos)
             IfCondition GreaterThan(avail, 0) ThenBlock: {
-                SetByte(CCPkgState.out_buf, CCPkgState.out_pos, GetByte(tmp, i))
+                WRMEM_8(CCPkgState.out_buf, CCPkgState.out_pos, RDMEM_8(tmp, i))
                 CCPkgState.out_pos = Add(CCPkgState.out_pos, 1)
             }
             i = Subtract(i, 1)
@@ -104,7 +127,7 @@ Function.CCPkg_AppendNL {
     Body: {
         avail = Subtract(CCPkgConst.OUT_CAP, CCPkgState.out_pos)
         IfCondition GreaterThan(avail, 0) ThenBlock: {
-            SetByte(CCPkgState.out_buf, CCPkgState.out_pos, 10)
+            WRMEM_8(CCPkgState.out_buf, CCPkgState.out_pos, 10)
             CCPkgState.out_pos = Add(CCPkgState.out_pos, 1)
         }
     }
@@ -178,7 +201,7 @@ Function.CCPkg_OpScan {
         CCPkg_AppendStr(" bytes")
         CCPkg_AppendNL()
 
-        SetByte(CCPkgState.out_buf, CCPkgState.out_pos, 0)
+        WRMEM_8(CCPkgState.out_buf, CCPkgState.out_pos, 0)
     }
 }
 
@@ -259,7 +282,7 @@ Function.CCPkg_OpGraph {
             CCPkg_AppendNL()
         }
 
-        SetByte(CCPkgState.out_buf, CCPkgState.out_pos, 0)
+        WRMEM_8(CCPkgState.out_buf, CCPkgState.out_pos, 0)
     }
 }
 
@@ -283,7 +306,7 @@ Function.CCPkg_OpInit {
         CCPkg_AppendStr("Created install.sh")
         CCPkg_AppendNL()
 
-        SetByte(CCPkgState.out_buf, CCPkgState.out_pos, 0)
+        WRMEM_8(CCPkgState.out_buf, CCPkgState.out_pos, 0)
     }
 }
 
@@ -350,7 +373,7 @@ Function.CCPkg_OpInfo {
         CCPkg_AppendStr(" bytes")
         CCPkg_AppendNL()
 
-        SetByte(CCPkgState.out_buf, CCPkgState.out_pos, 0)
+        WRMEM_8(CCPkgState.out_buf, CCPkgState.out_pos, 0)
     }
 }
 
@@ -377,7 +400,7 @@ Function.CCPkg_OpBuild {
         CCPkg_AppendStr(" total")
         CCPkg_AppendNL()
 
-        SetByte(CCPkgState.out_buf, CCPkgState.out_pos, 0)
+        WRMEM_8(CCPkgState.out_buf, CCPkgState.out_pos, 0)
     }
 }
 
@@ -391,13 +414,13 @@ Function.CCPkg_OpPack {
         IfCondition EqualTo(output, 0) ThenBlock: {
             CCPkg_AppendStr("ERROR: output path required for pack")
             CCPkg_AppendNL()
-            SetByte(CCPkgState.out_buf, CCPkgState.out_pos, 0)
+            WRMEM_8(CCPkgState.out_buf, CCPkgState.out_pos, 0)
             ReturnValue(0)
         }
         IfCondition EqualTo(StringLength(output), 0) ThenBlock: {
             CCPkg_AppendStr("ERROR: output path required for pack")
             CCPkg_AppendNL()
-            SetByte(CCPkgState.out_buf, CCPkgState.out_pos, 0)
+            WRMEM_8(CCPkgState.out_buf, CCPkgState.out_pos, 0)
             ReturnValue(0)
         }
 
@@ -409,7 +432,7 @@ Function.CCPkg_OpPack {
         IfCondition EqualTo(manifest_ok, 0) ThenBlock: {
             CCPkg_AppendStr("No package.json found. Run op=init first.")
             CCPkg_AppendNL()
-            SetByte(CCPkgState.out_buf, CCPkgState.out_pos, 0)
+            WRMEM_8(CCPkgState.out_buf, CCPkgState.out_pos, 0)
             ReturnValue(0)
         }
 
@@ -418,7 +441,7 @@ Function.CCPkg_OpPack {
         CCPkg_AppendStr(output)
         CCPkg_AppendNL()
 
-        SetByte(CCPkgState.out_buf, CCPkgState.out_pos, 0)
+        WRMEM_8(CCPkgState.out_buf, CCPkgState.out_pos, 0)
     }
 }
 
@@ -447,7 +470,10 @@ Function.CCPkg_SendError {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 0)
         JSON.SetString(resp, "error", msg)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -461,7 +487,10 @@ Function.CCPkg_SendResult {
         IfCondition NotEqual(id, 0) ThenBlock: { JSON.SetString(resp, "id", id) }
         JSON.SetBool(resp, "ok", 1)
         JSON.SetString(resp, "content", content)
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
     }
 }
 
@@ -474,7 +503,14 @@ Function.CCPkg_SendSchema {
         resp = JSON.NewObject()
         JSON.SetString(resp, "method", "schema_response")
         IfCondition NotEqual(schema_obj, 0) ThenBlock: { JSON.SetObject(resp, "schema", schema_obj) }
-        PlatformIPC_SendMsg(client_fd, JSON.SerializeObject(resp))
+        wire = JSON.SerializeObject(resp)
+        PlatformIPC_SendMsg(client_fd, wire)
+        Deallocate(wire, Add(StringLength(wire), 1))
+        Ipc_FreeShallow(resp)
+        JSON.Free(parsed)
+        IfCondition NotEqual(schema_str, 0) ThenBlock: {
+            Deallocate(schema_str, Add(StringLength(schema_str), 1))
+        }
     }
 }
 
@@ -596,6 +632,7 @@ SubRoutine.Main {
                 IfCondition NotEqual(req, 0) ThenBlock: {
                     IfCondition NotEqual(req, -1) ThenBlock: {
                         CCPkg_HandleRequest(client_fd, req)
+                        Deallocate(req, Add(StringLength(req), 1))
                     }
                 }
             }

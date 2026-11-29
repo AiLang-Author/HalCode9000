@@ -145,13 +145,13 @@ Function.UI_TUI_WriteInt {
         n = 0
         v = val
         WhileLoop GreaterThan(v, 0) {
-            SetByte(tmp, n, Add(48, Modulo(v, 10)))
+            WRMEM_8(tmp, n, Add(48, Modulo(v, 10)))
             v = Divide(v, 10)
             n = Add(n, 1)
         }
         i = 0
         WhileLoop LessThan(i, n) {
-            TUI_BufferChar(GetByte(tmp, Subtract(Subtract(n, 1), i)))
+            TUI_BufferChar(RDMEM_8(tmp, Subtract(Subtract(n, 1), i)))
             i = Add(i, 1)
         }
         Deallocate(tmp, 20)
@@ -213,9 +213,9 @@ Function.UI.Init {
         // Ctrl+C as a clean /quit trigger. ISIG = bit 0 of c_lflag at offset 12.
         _tios = Allocate(60)
         SystemCall(UISys.SYS_IOCTL, 0, 21505, _tios, 0, 0)  // ioctl(0, TCGETS, _tios)
-        _lfb0 = GetByte(_tios, 12)
+        _lfb0 = RDMEM_8(_tios, 12)
         _lfb0 = BitwiseAnd(_lfb0, 254)  // 254 = ~1 = clear ISIG
-        SetByte(_tios, 12, _lfb0)
+        WRMEM_8(_tios, 12, _lfb0)
         SystemCall(UISys.SYS_IOCTL, 0, 21506, _tios, 0, 0)  // ioctl(0, TCSETS, _tios)
         Deallocate(_tios, 60)
 
@@ -240,9 +240,9 @@ Function.UI.Init {
         UILayout.tool_names_buf = Allocate(512)
         UILayout.tool_names_pos = 0
         UILayout.proj_slug = Allocate(64)
-        SetByte(UILayout.proj_slug, 0, 0)
+        WRMEM_8(UILayout.proj_slug, 0, 0)
         UILayout.thread_slug = Allocate(64)
-        SetByte(UILayout.thread_slug, 0, 0)
+        WRMEM_8(UILayout.thread_slug, 0, 0)
         ChatLog_Init()
         UI_RecomputeLayout()
         UILayout.initialized = 1
@@ -414,7 +414,7 @@ Function.UI_PaintTopRule {
                     avail = Subtract(avail, 3)
                     start_idx = Subtract(r_len, avail)
                     WhileLoop GreaterThan(start_idx, 0) {
-                        b = GetByte(UILayout.reasoning_str, start_idx)
+                        b = RDMEM_8(UILayout.reasoning_str, start_idx)
                         IfCondition And(GreaterEqual(b, 128), LessEqual(b, 191)) ThenBlock: {
                             start_idx = Subtract(start_idx, 1)
                         } ElseBlock: {
@@ -432,7 +432,7 @@ Function.UI_PaintTopRule {
                 i = start_idx
                 WhileLoop LessThan(i, r_len) {
                     IfCondition GreaterEqual(chars_drawn, Subtract(total_target, 4)) ThenBlock: { BreakLoop }
-                    ch = GetByte(UILayout.reasoning_str, i)
+                    ch = RDMEM_8(UILayout.reasoning_str, i)
                     IfCondition Or(EqualTo(ch, 10), EqualTo(ch, 13)) ThenBlock: { ch = 32 }
                     
                     is_start = 0
@@ -440,8 +440,8 @@ Function.UI_PaintTopRule {
                     IfCondition GreaterEqual(ch, 192) ThenBlock: { is_start = 1 }
                     
                     tmp = Allocate(2)
-                    SetByte(tmp, 0, ch)
-                    SetByte(tmp, 1, 0)
+                    WRMEM_8(tmp, 0, ch)
+                    WRMEM_8(tmp, 1, 0)
                     TUI_BufferWriteStr(tmp)
                     Deallocate(tmp, 2)
                     
@@ -599,10 +599,10 @@ Function.UI_PaintHint {
                     WhileLoop LessThan(i, avail) {
                         src_idx = Modulo(Add(start_idx, i), wrap_limit)
                         IfCondition LessThan(src_idx, hlen) ThenBlock: {
-                            TUI_BufferChar(GetByte(display_hint, src_idx))
+                            TUI_BufferChar(RDMEM_8(display_hint, src_idx))
                         } ElseBlock: {
                             gap = Subtract(src_idx, hlen)
-                            TUI_BufferChar(GetByte(sep, gap))
+                            TUI_BufferChar(RDMEM_8(sep, gap))
                         }
                         i = Add(i, 1)
                     }
@@ -614,7 +614,7 @@ Function.UI_PaintHint {
                 IfCondition GreaterThan(hlen, avail) ThenBlock: {
                     i = 0
                     WhileLoop LessThan(i, Subtract(avail, 3)) {
-                        TUI_BufferChar(GetByte(display_hint, i))
+                        TUI_BufferChar(RDMEM_8(display_hint, i))
                         i = Add(i, 1)
                     }
                     TUI_BufferWriteStr("...")
@@ -662,7 +662,7 @@ Function.UI_RenderInput {
                 cur_r = Add(r, curr_row)
                 cur_c = Add(start_col, curr_col)
             }
-            ch = GetByte(UILayout.input_buf, i)
+            ch = RDMEM_8(UILayout.input_buf, i)
             IfCondition Or(EqualTo(ch, 10), EqualTo(ch, 13)) ThenBlock: {
                 TUI_BufferChar(27) TUI_BufferWriteStr("[K")
                 curr_row = Add(curr_row, 1)
@@ -670,8 +670,8 @@ Function.UI_RenderInput {
                 TUI_MoveTo(Add(r, curr_row), start_col)
             } ElseBlock: {
                 tmp = Allocate(2)
-                SetByte(tmp, 0, ch)
-                SetByte(tmp, 1, 0)
+                WRMEM_8(tmp, 0, ch)
+                WRMEM_8(tmp, 1, 0)
                 TUI_BufferWriteStr(tmp)
                 Deallocate(tmp, 2)
                 curr_col = Add(curr_col, 1)
@@ -732,18 +732,18 @@ Function.UI_ScrollBuf_Init {
 
 Function.UI_ScrollBuf_FinalizeLine {
     Body: {
-        SetByte(UI_ScrollBuf.cur_line, UI_ScrollBuf.cur_len, 0)
+        WRMEM_8(UI_ScrollBuf.cur_line, UI_ScrollBuf.cur_len, 0)
         slot = Modulo(UI_ScrollBuf.count, UI_ScrollBuf.max_lines)
         dst  = Add(UI_ScrollBuf.buf, Multiply(slot, UI_ScrollBuf.line_w))
         src  = UI_ScrollBuf.cur_line
         i = 0
         WhileLoop LessEqual(i, UI_ScrollBuf.cur_len) {
-            SetByte(dst, i, GetByte(src, i))
+            WRMEM_8(dst, i, RDMEM_8(src, i))
             i = Add(i, 1)
         }
         UI_ScrollBuf.count  = Add(UI_ScrollBuf.count, 1)
         UI_ScrollBuf.cur_len = 0
-        SetByte(UI_ScrollBuf.cur_line, 0, 0)
+        WRMEM_8(UI_ScrollBuf.cur_line, 0, 0)
     }
 }
 
@@ -768,7 +768,7 @@ Function.UI_ScrollBuf_AddChar {
         IfCondition EqualTo(ch, 10) ThenBlock: { UI_ScrollBuf_FinalizeLine()  ReturnValue(0) }
         IfCondition LessThan(ch, 32) ThenBlock: { ReturnValue(0) }
         IfCondition LessThan(UI_ScrollBuf.cur_len, Subtract(UI_ScrollBuf.line_w, 1)) ThenBlock: {
-            SetByte(UI_ScrollBuf.cur_line, UI_ScrollBuf.cur_len, ch)
+            WRMEM_8(UI_ScrollBuf.cur_line, UI_ScrollBuf.cur_len, ch)
             UI_ScrollBuf.cur_len = Add(UI_ScrollBuf.cur_len, 1)
         }
     }
@@ -780,7 +780,7 @@ Function.UI_ScrollBuf_AddStr {
         IfCondition EqualTo(s, 0) ThenBlock: { ReturnValue(0) }
         i = 0
         WhileLoop 1 {
-            ch = GetByte(s, i)
+            ch = RDMEM_8(s, i)
             IfCondition EqualTo(ch, 0) ThenBlock: { BreakLoop }
             UI_ScrollBuf_AddChar(ch)
             i = Add(i, 1)
@@ -909,7 +909,7 @@ Function.UI_ScrollBack {
             bytes = SystemCall(0, rfd, buf, chunk, 0, 0)
             i = Subtract(bytes, 1)
             WhileLoop And(GreaterEqual(i, 0), LessThan(counted, n_lines)) {
-                IfCondition EqualTo(GetByte(buf, i), 10) ThenBlock: {
+                IfCondition EqualTo(RDMEM_8(buf, i), 10) ThenBlock: {
                     found_pos = Add(pos, i)
                     counted = Add(counted, 1)
                 }
@@ -946,7 +946,7 @@ Function.UI_ScrollForward {
             IfCondition LessEqual(bytes, 0) ThenBlock: { BreakLoop }
             i = 0
             WhileLoop And(LessThan(i, bytes), LessThan(counted, n_lines)) {
-                IfCondition EqualTo(GetByte(buf, i), 10) ThenBlock: {
+                IfCondition EqualTo(RDMEM_8(buf, i), 10) ThenBlock: {
                     found_pos = Add(pos, Add(i, 1))
                     counted = Add(counted, 1)
                 }
@@ -1039,7 +1039,7 @@ Function.UI_ChatPutByte {
         TUI_BufferChar(ch)
         IfCondition NotEqual(UILayout.line_acc, 0) ThenBlock: {
             IfCondition LessThan(UILayout.line_acc_pos, 510) ThenBlock: {
-                SetByte(UILayout.line_acc, UILayout.line_acc_pos, ch)
+                WRMEM_8(UILayout.line_acc, UILayout.line_acc_pos, ch)
                 UILayout.line_acc_pos = Add(UILayout.line_acc_pos, 1)
             }
         }
@@ -1077,11 +1077,11 @@ Function.UI.ChatPrint {
             TUI_MoveTo(UILayout.chat_cursor, UILayout.chat_x)
             TUI_SetFG(UIColors.DIM_FG)
             _ind = Allocate(5)
-            SetByte(_ind, 0, 226)
-            SetByte(_ind, 1, 151)
-            SetByte(_ind, 2, 166)
-            SetByte(_ind, 3, 32)
-            SetByte(_ind, 4, 0)
+            WRMEM_8(_ind, 0, 226)
+            WRMEM_8(_ind, 1, 151)
+            WRMEM_8(_ind, 2, 166)
+            WRMEM_8(_ind, 3, 32)
+            WRMEM_8(_ind, 4, 0)
             TUI_BufferWriteStr(_ind)
             Deallocate(_ind, 5)
             TUI_ResetColor()
@@ -1096,10 +1096,10 @@ Function.UI.ChatPrint {
         TUI_MoveTo(UILayout.chat_cursor, UILayout.chat_col)
         i = 0
         WhileLoop LessThan(i, n) {
-            ch = GetByte(s, i)
+            ch = RDMEM_8(s, i)
             IfCondition EqualTo(ch, 10) ThenBlock: {
                 IfCondition NotEqual(UILayout.line_acc, 0) ThenBlock: {
-                    SetByte(UILayout.line_acc, UILayout.line_acc_pos, 0)
+                    WRMEM_8(UILayout.line_acc, UILayout.line_acc_pos, 0)
                     ChatLog_Append(97, UILayout.line_acc)
                     UILayout.line_acc_pos = 0
                 }
@@ -1122,7 +1122,7 @@ Function.UI.ChatPrintln {
         UI.ChatPrint(s)
         // Flush any remaining accumulator
         IfCondition NotEqual(UILayout.line_acc, 0) ThenBlock: {
-            SetByte(UILayout.line_acc, UILayout.line_acc_pos, 0)
+            WRMEM_8(UILayout.line_acc, UILayout.line_acc_pos, 0)
             ChatLog_Append(97, UILayout.line_acc)
             UILayout.line_acc_pos = 0
         }
@@ -1169,7 +1169,7 @@ Function.UI.ChatTag {
         // Flush any partially accumulated assistant line
         IfCondition NotEqual(UILayout.line_acc, 0) ThenBlock: {
             IfCondition GreaterThan(UILayout.line_acc_pos, 0) ThenBlock: {
-                SetByte(UILayout.line_acc, UILayout.line_acc_pos, 0)
+                WRMEM_8(UILayout.line_acc, UILayout.line_acc_pos, 0)
                 ChatLog_Append(97, UILayout.line_acc)
                 UILayout.line_acc_pos = 0
             }
@@ -1182,25 +1182,25 @@ Function.UI.ChatTag {
         IfCondition NotEqual(tag, 0) ThenBlock: {
             ti = 0
             WhileLoop 1 {
-                tc = GetByte(tag, ti)
+                tc = RDMEM_8(tag, ti)
                 IfCondition EqualTo(tc, 0) ThenBlock: { BreakLoop }
-                SetByte(log_buf, lp, tc)  lp = Add(lp, 1)
+                WRMEM_8(log_buf, lp, tc)  lp = Add(lp, 1)
                 ti = Add(ti, 1)
             }
         }
-        SetByte(log_buf, lp, 32) lp = Add(lp, 1)
+        WRMEM_8(log_buf, lp, 32) lp = Add(lp, 1)
         IfCondition NotEqual(body, 0) ThenBlock: {
             bi = 0
             WhileLoop 1 {
-                bc = GetByte(body, bi)
+                bc = RDMEM_8(body, bi)
                 IfCondition EqualTo(bc, 0) ThenBlock: { BreakLoop }
                 IfCondition LessThan(lp, 510) ThenBlock: {
-                    SetByte(log_buf, lp, bc)  lp = Add(lp, 1)
+                    WRMEM_8(log_buf, lp, bc)  lp = Add(lp, 1)
                 }
                 bi = Add(bi, 1)
             }
         }
-        SetByte(log_buf, lp, 0)
+        WRMEM_8(log_buf, lp, 0)
         ChatLog_Append(log_role, log_buf)
         Deallocate(log_buf, 512)
 
@@ -1213,7 +1213,7 @@ Function.UI.ChatTag {
         IfCondition NotEqual(tag, 0) ThenBlock: {
             _ti = 0
             WhileLoop 1 {
-                _tc = GetByte(tag, _ti)
+                _tc = RDMEM_8(tag, _ti)
                 IfCondition EqualTo(_tc, 0) ThenBlock: { BreakLoop }
                 did = UI_ChatPutByte(_tc)
                 IfCondition EqualTo(did, 1) ThenBlock: { scrolled_any = 1 }
@@ -1227,7 +1227,7 @@ Function.UI.ChatTag {
             _bi = 0
             _blen = StringLength(body)
             WhileLoop LessThan(_bi, _blen) {
-                did = UI_ChatPutByte(GetByte(body, _bi))
+                did = UI_ChatPutByte(RDMEM_8(body, _bi))
                 IfCondition EqualTo(did, 1) ThenBlock: { scrolled_any = 1 }
                 _bi = Add(_bi, 1)
             }
@@ -1258,7 +1258,7 @@ Function.UI_CalcInputLines {
         col = 0
         i = 0
         WhileLoop LessThan(i, len) {
-            ch = GetByte(UILayout.input_buf, i)
+            ch = RDMEM_8(UILayout.input_buf, i)
             IfCondition Or(EqualTo(ch, 10), EqualTo(ch, 13)) ThenBlock: {
                 lines = Add(lines, 1)
                 col = 0
@@ -1390,8 +1390,8 @@ Function.UI.PumpInput {
         WhileLoop 1 {
             // Non-blocking peek: only call TUI_GetKey if there is a byte ready
             pfd = Allocate(8)
-            StoreValue(pfd, 0, "dword")          // fd = 0 (stdin)
-            StoreValue(Add(pfd, 4), 1, "dword")  // events = POLLIN (1)
+            WRMEM_32(pfd, 0)          // fd = 0 (stdin)
+            WRMEM_32(pfd, 4, 1)  // events = POLLIN (1)
             pr = SystemCall(UISys.SYS_POLL, pfd, 1, 0, 0, 0) // timeout_ms = 0
             Deallocate(pfd, 8)
             IfCondition LessEqual(pr, 0) ThenBlock: { BreakLoop }
@@ -1409,8 +1409,8 @@ Function.UI.PumpInput {
             // ESC: bare ESC = interrupt; ESC+seq = drain silently (arrow keys etc)
             IfCondition EqualTo(key, 27) ThenBlock: {
                 _pfd2 = Allocate(8)
-                StoreValue(_pfd2, 0, "dword")
-                StoreValue(Add(_pfd2, 4), 1, "dword")
+                WRMEM_32(_pfd2, 0)
+                WRMEM_32(_pfd2, 4, 1)
                 _pr2 = SystemCall(UISys.SYS_POLL, _pfd2, 1, 0, 0, 0)
                 Deallocate(_pfd2, 8)
                 IfCondition LessEqual(_pr2, 0) ThenBlock: {
@@ -1423,8 +1423,8 @@ Function.UI.PumpInput {
                 _drain_count = 0
                 WhileLoop EqualTo(_drain, 0) {
                     _pfd = Allocate(8)
-                    StoreValue(_pfd, 0, "dword")
-                    StoreValue(Add(_pfd, 4), 1, "dword")
+                    WRMEM_32(_pfd, 0)
+                    WRMEM_32(_pfd, 4, 1)
                     _pr = SystemCall(UISys.SYS_POLL, _pfd, 1, 0, 0, 0)
                     Deallocate(_pfd, 8)
                     IfCondition GreaterThan(_pr, 0) ThenBlock: {
@@ -1439,7 +1439,7 @@ Function.UI.PumpInput {
 
             IfCondition Or(EqualTo(key, 10), EqualTo(key, 13)) ThenBlock: {
                 IfCondition GreaterThan(len, 0) ThenBlock: {
-                    SetByte(UILayout.input_buf, len, 0)
+                    WRMEM_8(UILayout.input_buf, len, 0)
                     UILayout.input_len = len
                     UILayout.cursor_col = len
                     UILayout.interrupted = 1
@@ -1451,11 +1451,11 @@ Function.UI.PumpInput {
                     IfCondition GreaterThan(UILayout.cursor_col, 0) ThenBlock: {
                         _bs_i = Subtract(UILayout.cursor_col, 1)
                         WhileLoop LessThan(_bs_i, Subtract(len, 1)) {
-                            SetByte(UILayout.input_buf, _bs_i, GetByte(UILayout.input_buf, Add(_bs_i, 1)))
+                            WRMEM_8(UILayout.input_buf, _bs_i, RDMEM_8(UILayout.input_buf, Add(_bs_i, 1)))
                             _bs_i = Add(_bs_i, 1)
                         }
                         len = Subtract(len, 1)
-                        SetByte(UILayout.input_buf, len, 0)
+                        WRMEM_8(UILayout.input_buf, len, 0)
                         UILayout.cursor_col = Subtract(UILayout.cursor_col, 1)
                         dirty = 1
                     }
@@ -1484,13 +1484,13 @@ Function.UI.PumpInput {
                         IfCondition LessThan(len, Subtract(UILayout.input_cap, 1)) ThenBlock: {
                             _ci = len
                             WhileLoop GreaterThan(_ci, UILayout.cursor_col) {
-                                SetByte(UILayout.input_buf, _ci, GetByte(UILayout.input_buf, Subtract(_ci, 1)))
+                                WRMEM_8(UILayout.input_buf, _ci, RDMEM_8(UILayout.input_buf, Subtract(_ci, 1)))
                                 _ci = Subtract(_ci, 1)
                             }
-                            SetByte(UILayout.input_buf, UILayout.cursor_col, key)
+                            WRMEM_8(UILayout.input_buf, UILayout.cursor_col, key)
                             UILayout.cursor_col = Add(UILayout.cursor_col, 1)
                             len = Add(len, 1)
-                            SetByte(UILayout.input_buf, len, 0)
+                            WRMEM_8(UILayout.input_buf, len, 0)
                             dirty = 1
                         }
                     }
@@ -1519,15 +1519,15 @@ Function.UI_DrainBareEnters {
     Body: {
         IfCondition GreaterThan(wait_ms, 0) ThenBlock: {
             ts = Allocate(16)
-            StoreValue(ts, 0)
-            StoreValue(Add(ts, 8), Multiply(wait_ms, 1000000))
+            WRMEM_64(ts, 0)
+            WRMEM_64(ts, 8, Multiply(wait_ms, 1000000))
             SystemCall(35, ts, 0, 0, 0, 0)
             Deallocate(ts, 16)
         }
         WhileLoop 1 {
             pfd = Allocate(8)
-            StoreValue(pfd, 0, "dword")
-            StoreValue(Add(pfd, 4), 1, "dword")
+            WRMEM_32(pfd, 0)
+            WRMEM_32(pfd, 4, 1)
             pr = SystemCall(UISys.SYS_POLL, pfd, 1, 0, 0, 0)
             Deallocate(pfd, 8)
             IfCondition LessEqual(pr, 0) ThenBlock: { ReturnValue(0) }
@@ -1544,7 +1544,7 @@ Function.UI.ReadLine {
     Body: {
         UI_DrainBareEnters(0)
         len = UILayout.input_len
-        SetByte(UILayout.input_buf, len, 0)
+        WRMEM_8(UILayout.input_buf, len, 0)
         UILayout.cursor_col = len   // start with cursor at end of any pre-existing text
         UILayout.ui_state = 0
         req_lines = UI_CalcInputLines(len)
@@ -1559,8 +1559,8 @@ Function.UI.ReadLine {
 
         WhileLoop 1 {
             pfd = Allocate(8)
-            StoreValue(pfd, 0, "dword")          // fd = 0 (stdin)
-            StoreValue(Add(pfd, 4), 1, "dword")  // events = POLLIN
+            WRMEM_32(pfd, 0)          // fd = 0 (stdin)
+            WRMEM_32(pfd, 4, 1)  // events = POLLIN
             pr = SystemCall(UISys.SYS_POLL, pfd, 1, 15, 0, 0)
             Deallocate(pfd, 8)
             IfCondition LessEqual(pr, 0) ThenBlock: {
@@ -1591,7 +1591,7 @@ Function.UI.ReadLine {
             IfCondition EqualTo(key, 3) ThenBlock: {
                 TUI_HideCursor()
                 UILayout.input_len = 0
-                SetByte(UILayout.input_buf, 0, 0)
+                WRMEM_8(UILayout.input_buf, 0, 0)
                 ReturnValue("/quit")
             }
 
@@ -1652,13 +1652,13 @@ Function.UI.ReadLine {
                         // In paste mode: insert newline at cursor_col.
                         _pi = len
                         WhileLoop GreaterThan(_pi, UILayout.cursor_col) {
-                            SetByte(UILayout.input_buf, _pi, GetByte(UILayout.input_buf, Subtract(_pi, 1)))
+                            WRMEM_8(UILayout.input_buf, _pi, RDMEM_8(UILayout.input_buf, Subtract(_pi, 1)))
                             _pi = Subtract(_pi, 1)
                         }
-                        SetByte(UILayout.input_buf, UILayout.cursor_col, 10)
+                        WRMEM_8(UILayout.input_buf, UILayout.cursor_col, 10)
                         UILayout.cursor_col = Add(UILayout.cursor_col, 1)
                         len = Add(len, 1)
-                        SetByte(UILayout.input_buf, len, 0)
+                        WRMEM_8(UILayout.input_buf, len, 0)
                         UILayout.input_len = len
                     }
                 }
@@ -1668,11 +1668,11 @@ Function.UI.ReadLine {
                         // Shift bytes [cursor_col..len-1] left by one to delete char before cursor.
                         _bs_i = Subtract(UILayout.cursor_col, 1)
                         WhileLoop LessThan(_bs_i, Subtract(len, 1)) {
-                            SetByte(UILayout.input_buf, _bs_i, GetByte(UILayout.input_buf, Add(_bs_i, 1)))
+                            WRMEM_8(UILayout.input_buf, _bs_i, RDMEM_8(UILayout.input_buf, Add(_bs_i, 1)))
                             _bs_i = Add(_bs_i, 1)
                         }
                         len = Subtract(len, 1)
-                        SetByte(UILayout.input_buf, len, 0)
+                        WRMEM_8(UILayout.input_buf, len, 0)
                         UILayout.cursor_col = Subtract(UILayout.cursor_col, 1)
                         UILayout.input_len = len
                         req_l = UI_CalcInputLines(len)
@@ -1690,16 +1690,16 @@ Function.UI.ReadLine {
                                 // Shift [cursor_col..len-1] right one to make room.
                                 _ti = len
                                 WhileLoop GreaterThan(_ti, UILayout.cursor_col) {
-                                    SetByte(UILayout.input_buf, _ti, GetByte(UILayout.input_buf, Subtract(_ti, 1)))
+                                    WRMEM_8(UILayout.input_buf, _ti, RDMEM_8(UILayout.input_buf, Subtract(_ti, 1)))
                                     _ti = Subtract(_ti, 1)
                                 }
-                                SetByte(UILayout.input_buf, UILayout.cursor_col, 32)
+                                WRMEM_8(UILayout.input_buf, UILayout.cursor_col, 32)
                                 UILayout.cursor_col = Add(UILayout.cursor_col, 1)
                                 len = Add(len, 1)
                             }
                             k_sp = Add(k_sp, 1)
                         }
-                        SetByte(UILayout.input_buf, len, 0)
+                        WRMEM_8(UILayout.input_buf, len, 0)
                         UILayout.input_len = len
                         IfCondition EqualTo(UILayout.in_paste, 0) ThenBlock: {
                             req_l = UI_CalcInputLines(len)
@@ -1714,13 +1714,13 @@ Function.UI.ReadLine {
                                 // Shift [cursor_col..len-1] right one to make room.
                                 _ci = len
                                 WhileLoop GreaterThan(_ci, UILayout.cursor_col) {
-                                    SetByte(UILayout.input_buf, _ci, GetByte(UILayout.input_buf, Subtract(_ci, 1)))
+                                    WRMEM_8(UILayout.input_buf, _ci, RDMEM_8(UILayout.input_buf, Subtract(_ci, 1)))
                                     _ci = Subtract(_ci, 1)
                                 }
-                                SetByte(UILayout.input_buf, UILayout.cursor_col, key)
+                                WRMEM_8(UILayout.input_buf, UILayout.cursor_col, key)
                                 UILayout.cursor_col = Add(UILayout.cursor_col, 1)
                                 len = Add(len, 1)
-                                SetByte(UILayout.input_buf, len, 0)
+                                WRMEM_8(UILayout.input_buf, len, 0)
                                 UILayout.input_len = len
                                 IfCondition EqualTo(UILayout.in_paste, 0) ThenBlock: {
                                     req_l = UI_CalcInputLines(len)
@@ -1742,10 +1742,10 @@ Function.UI.ReadLine {
         n_out = len
         out = Allocate(Add(n_out, 1))
         MemoryCopy(out, UILayout.input_buf, n_out)
-        SetByte(out, n_out, 0)
+        WRMEM_8(out, n_out, 0)
         UILayout.input_len = 0
         UILayout.cursor_col = 0
-        SetByte(UILayout.input_buf, 0, 0)
+        WRMEM_8(UILayout.input_buf, 0, 0)
         UI_AdjustPromptHeight(1)
         TUI_HideCursor()
         IfCondition GreaterThan(n_out, 0) ThenBlock: {
@@ -1822,14 +1822,14 @@ Function.UI.ConsumeInterrupt {
             user_msg = Allocate(Add(copy_len, 1))
             _k = 0
             WhileLoop LessThan(_k, copy_len) {
-                SetByte(user_msg, _k, GetByte(UILayout.input_buf, _k))
+                WRMEM_8(user_msg, _k, RDMEM_8(UILayout.input_buf, _k))
                 _k = Add(_k, 1)
             }
-            SetByte(user_msg, copy_len, 0)
+            WRMEM_8(user_msg, copy_len, 0)
 
             UILayout.input_len = 0
             UILayout.cursor_col = 0
-            SetByte(UILayout.input_buf, 0, 0)
+            WRMEM_8(UILayout.input_buf, 0, 0)
             UILayout.interrupted = 0
             UI_AdjustPromptHeight(1)
             ReturnValue(user_msg)
@@ -1843,8 +1843,8 @@ Function.UI_GetTimeMs {
     Body: {
         ts = Allocate(16)
         SystemCall(UISys.SYS_CLOCK_GETTIME, 1, ts, 0, 0, 0)
-        sec = Dereference(Add(ts, 0))
-        nsec = Dereference(Add(ts, 8))
+        sec = RDMEM_64(ts, 0)
+        nsec = RDMEM_64(ts, 8)
         Deallocate(ts, 16)
         
         // Safely wrap absolute time at 100,000s (~27 hours) to entirely prevent 
@@ -2246,10 +2246,10 @@ Function.UI.SetProjectThread {
             _plen = StringLength(proj)
             IfCondition GreaterThan(_plen, 63) ThenBlock: { _plen = 63 }
             WhileLoop LessThan(_pi, _plen) {
-                SetByte(pbuf, _pi, GetByte(proj, _pi))
+                WRMEM_8(pbuf, _pi, RDMEM_8(proj, _pi))
                 _pi = Add(_pi, 1)
             }
-            SetByte(pbuf, _pi, 0)
+            WRMEM_8(pbuf, _pi, 0)
         }
         tbuf = UILayout.thread_slug
         IfCondition And(NotEqual(tbuf, 0), NotEqual(thrd, 0)) ThenBlock: {
@@ -2257,10 +2257,10 @@ Function.UI.SetProjectThread {
             _tlen = StringLength(thrd)
             IfCondition GreaterThan(_tlen, 63) ThenBlock: { _tlen = 63 }
             WhileLoop LessThan(_ti, _tlen) {
-                SetByte(tbuf, _ti, GetByte(thrd, _ti))
+                WRMEM_8(tbuf, _ti, RDMEM_8(thrd, _ti))
                 _ti = Add(_ti, 1)
             }
-            SetByte(tbuf, _ti, 0)
+            WRMEM_8(tbuf, _ti, 0)
         }
         UI_DrawRuleIdle()
         TUI_Refresh()
@@ -2312,7 +2312,7 @@ Function.UI_PrintTail {
         }
         start = Subtract(tlen, max_w)
         WhileLoop GreaterThan(start, 0) {
-            b = GetByte(text, start)
+            b = RDMEM_8(text, start)
             IfCondition And(GreaterEqual(b, 128), LessEqual(b, 191)) ThenBlock: {
                 start = Subtract(start, 1)
             } ElseBlock: { BreakLoop }
@@ -2320,14 +2320,14 @@ Function.UI_PrintTail {
         i = start
         printed = 0
         WhileLoop LessThan(i, tlen) {
-            ch = GetByte(text, i)
+            ch = RDMEM_8(text, i)
             IfCondition Or(EqualTo(ch, 10), EqualTo(ch, 13)) ThenBlock: { ch = 32 }
             tmp = Allocate(2)
-            SetByte(tmp, 0, ch)
-            SetByte(tmp, 1, 0)
+            WRMEM_8(tmp, 0, ch)
+            WRMEM_8(tmp, 1, 0)
             TUI_BufferWriteStr(tmp)
             Deallocate(tmp, 2)
-            b = GetByte(text, i)
+            b = RDMEM_8(text, i)
             IfCondition LessThan(b, 128) ThenBlock: { printed = Add(printed, 1) }
             IfCondition GreaterEqual(b, 192) ThenBlock: { printed = Add(printed, 1) }
             IfCondition GreaterEqual(printed, max_w) ThenBlock: { BreakLoop }
@@ -2499,7 +2499,7 @@ Function.UI.ToolGroupStart {
     Body: {
         UILayout.tool_names_pos = 0
         IfCondition NotEqual(UILayout.tool_names_buf, 0) ThenBlock: {
-            SetByte(UILayout.tool_names_buf, 0, 0)
+            WRMEM_8(UILayout.tool_names_buf, 0, 0)
         }
         IfCondition EqualTo(UILayout.show_tools, 0) ThenBlock: {
             line = StringConcat("Running ", NumberToString(n_tools))
@@ -2527,19 +2527,19 @@ Function.UI.ToolCallStart {
         IfCondition And(NotEqual(tnb, 0), LessThan(UILayout.tool_names_pos, 480)) ThenBlock: {
             tnp = UILayout.tool_names_pos
             IfCondition GreaterThan(tnp, 0) ThenBlock: {
-                SetByte(tnb, tnp, 32)   SetByte(tnb, Add(tnp,1), 194)
-                SetByte(tnb, Add(tnp,2), 183)   SetByte(tnb, Add(tnp,3), 32)
+                WRMEM_8(tnb, tnp, 32)   WRMEM_8(tnb, Add(tnp,1), 194)
+                WRMEM_8(tnb, Add(tnp,2), 183)   WRMEM_8(tnb, Add(tnp,3), 32)
                 tnp = Add(tnp, 4)
             }
             _ni = 0
             WhileLoop LessThan(_ni, StringLength(tool_name)) {
                 IfCondition LessThan(tnp, 480) ThenBlock: {
-                    SetByte(tnb, tnp, GetByte(tool_name, _ni))
+                    WRMEM_8(tnb, tnp, RDMEM_8(tool_name, _ni))
                     tnp = Add(tnp, 1)
                 }
                 _ni = Add(_ni, 1)
             }
-            SetByte(tnb, tnp, 0)
+            WRMEM_8(tnb, tnp, 0)
             UILayout.tool_names_pos = tnp
         }
 
@@ -2557,10 +2557,10 @@ Function.UI.ToolCallStart {
             max_len = Subtract(UILayout.cols, 8)
             IfCondition GreaterThan(max_len, 10) ThenBlock: {
                 IfCondition GreaterThan(StringLength(line), max_len) ThenBlock: {
-                    SetByte(line, Subtract(max_len, 3), 46)
-                    SetByte(line, Subtract(max_len, 2), 46)
-                    SetByte(line, Subtract(max_len, 1), 46)
-                    SetByte(line, max_len, 0)
+                    WRMEM_8(line, Subtract(max_len, 3), 46)
+                    WRMEM_8(line, Subtract(max_len, 2), 46)
+                    WRMEM_8(line, Subtract(max_len, 1), 46)
+                    WRMEM_8(line, max_len, 0)
                 }
             }
             UI.ChatTag("", line, UIColors.DIM_FG)
@@ -2579,10 +2579,10 @@ Function.UI.ToolCallStart {
             max_len = Subtract(UILayout.cols, 8)
             IfCondition GreaterThan(max_len, 10) ThenBlock: {
                 IfCondition GreaterThan(StringLength(line), max_len) ThenBlock: {
-                    SetByte(line, Subtract(max_len, 3), 46)
-                    SetByte(line, Subtract(max_len, 2), 46)
-                    SetByte(line, Subtract(max_len, 1), 46)
-                    SetByte(line, max_len, 0)
+                    WRMEM_8(line, Subtract(max_len, 3), 46)
+                    WRMEM_8(line, Subtract(max_len, 2), 46)
+                    WRMEM_8(line, Subtract(max_len, 1), 46)
+                    WRMEM_8(line, max_len, 0)
                 }
             }
             UI.ChatTag(tree, line, UIColors.DIM_FG)
@@ -2750,8 +2750,8 @@ Function.UI_SplashSleepMs {
         sec = Divide(ms, 1000)
         rem_ms = Subtract(ms, Multiply(sec, 1000))
         ns = Multiply(rem_ms, 1000000)
-        StoreValue(Add(ts, 0), sec)
-        StoreValue(Add(ts, 8), ns)
+        WRMEM_64(ts, 0, sec)
+        WRMEM_64(ts, 8, ns)
         SystemCall(UISplashSys.SYS_NANOSLEEP, ts, 0, 0, 0, 0)
         Deallocate(ts, 16)
     }
@@ -2764,7 +2764,7 @@ Function.UI_SplashReadAll {
     Input: out_len_ptr: Address
     Output: Address
     Body: {
-        StoreValue(out_len_ptr, 0)
+        WRMEM_64(out_len_ptr, 0)
         fd = SystemCall(UISplashSys.SYS_OPEN, path, UISplashSys.O_RDONLY, 0, 0, 0)
         IfCondition LessThan(fd, 0) ThenBlock: { ReturnValue(0) }
         cap = 131072
@@ -2776,7 +2776,7 @@ Function.UI_SplashReadAll {
             used = Add(used, n)
         }
         SystemCall(UISplashSys.SYS_CLOSE, fd, 0, 0, 0, 0)
-        StoreValue(out_len_ptr, used)
+        WRMEM_64(out_len_ptr, used)
         ReturnValue(buf)
     }
 }
@@ -2791,15 +2791,15 @@ Function.UI_SplashLineWidth {
         w = 0
         i = 0
         WhileLoop LessThan(i, line_len) {
-            b = GetByte(line, i)
+            b = RDMEM_8(line, i)
             IfCondition EqualTo(b, 27) ThenBlock: {
                 // Skip ESC[ ... <final byte 0x40-0x7E>
                 i = Add(i, 1)
                 IfCondition LessThan(i, line_len) ThenBlock: {
-                    IfCondition EqualTo(GetByte(line, i), 91) ThenBlock: {  // [
+                    IfCondition EqualTo(RDMEM_8(line, i), 91) ThenBlock: {  // [
                         i = Add(i, 1)
                         WhileLoop LessThan(i, line_len) {
-                            fb = GetByte(line, i)
+                            fb = RDMEM_8(line, i)
                             i = Add(i, 1)
                             IfCondition And(GreaterEqual(fb, 64), LessEqual(fb, 126)) ThenBlock: { BreakLoop }
                         }
@@ -2829,9 +2829,9 @@ Function.UI.SplashFile {
         }
 
         len_holder = Allocate(8)
-        StoreValue(len_holder, 0)
+        WRMEM_64(len_holder, 0)
         body = UI_SplashReadAll(path, len_holder)
-        total = Dereference(len_holder)
+        total = RDMEM_64(len_holder)
         Deallocate(len_holder, 8)
         IfCondition EqualTo(body, 0) ThenBlock: { ReturnValue(0) }
         IfCondition LessEqual(total, 0) ThenBlock: { ReturnValue(0) }
@@ -2852,7 +2852,7 @@ Function.UI.SplashFile {
             IfCondition EqualTo(i, total) ThenBlock: { at_end = 1 }
             is_nl = 0
             IfCondition LessThan(i, total) ThenBlock: {
-                IfCondition EqualTo(GetByte(body, i), 10) ThenBlock: { is_nl = 1 }
+                IfCondition EqualTo(RDMEM_8(body, i), 10) ThenBlock: { is_nl = 1 }
             }
 
             IfCondition Or(EqualTo(at_end, 1), EqualTo(is_nl, 1)) ThenBlock: {
@@ -2900,31 +2900,31 @@ Function.UI_SplashGetEnv {
             match = 1
             j = 0
             WhileLoop LessThan(j, nlen) {
-                IfCondition NotEqual(GetByte(buf, Add(i, j)), GetByte(name, j)) ThenBlock: { match = 0  BreakLoop }
+                IfCondition NotEqual(RDMEM_8(buf, Add(i, j)), RDMEM_8(name, j)) ThenBlock: { match = 0  BreakLoop }
                 j = Add(j, 1)
             }
             IfCondition EqualTo(match, 1) ThenBlock: {
-                IfCondition EqualTo(GetByte(buf, Add(i, nlen)), 61) ThenBlock: {
+                IfCondition EqualTo(RDMEM_8(buf, Add(i, nlen)), 61) ThenBlock: {
                     val_start = Add(i, Add(nlen, 1))
                     val_end = val_start
                     WhileLoop LessThan(val_end, n) {
-                        IfCondition EqualTo(GetByte(buf, val_end), 0) ThenBlock: { BreakLoop }
+                        IfCondition EqualTo(RDMEM_8(buf, val_end), 0) ThenBlock: { BreakLoop }
                         val_end = Add(val_end, 1)
                     }
                     val_len = Subtract(val_end, val_start)
                     out = Allocate(Add(val_len, 1))
                     k = 0
                     WhileLoop LessThan(k, val_len) {
-                        SetByte(out, k, GetByte(buf, Add(val_start, k)))
+                        WRMEM_8(out, k, RDMEM_8(buf, Add(val_start, k)))
                         k = Add(k, 1)
                     }
-                    SetByte(out, val_len, 0)
+                    WRMEM_8(out, val_len, 0)
                     Deallocate(buf, 65536)
                     ReturnValue(out)
                 }
             }
             WhileLoop LessThan(i, n) {
-                IfCondition EqualTo(GetByte(buf, i), 0) ThenBlock: { BreakLoop }
+                IfCondition EqualTo(RDMEM_8(buf, i), 0) ThenBlock: { BreakLoop }
                 i = Add(i, 1)
             }
             i = Add(i, 1)
@@ -2961,20 +2961,20 @@ Function.UIAni_Int {
     Output: Integer
     Body: {
         IfCondition EqualTo(n, 0) ThenBlock: {
-            SetByte(buf, pos, 48)
+            WRMEM_8(buf, pos, 48)
             ReturnValue(Add(pos, 1))
         }
         tmp = Allocate(12)
         nd = 0
         v = n
         WhileLoop GreaterThan(v, 0) {
-            SetByte(tmp, nd, Add(48, Modulo(v, 10)))
+            WRMEM_8(tmp, nd, Add(48, Modulo(v, 10)))
             v = Divide(v, 10)
             nd = Add(nd, 1)
         }
         i = 0
         WhileLoop LessThan(i, nd) {
-            SetByte(buf, Add(pos, i), GetByte(tmp, Subtract(Subtract(nd, 1), i)))
+            WRMEM_8(buf, Add(pos, i), RDMEM_8(tmp, Subtract(Subtract(nd, 1), i)))
             i = Add(i, 1)
         }
         Deallocate(tmp, 12)
@@ -2990,12 +2990,12 @@ Function.UIAni_Goto {
     Input: col: Integer
     Output: Integer
     Body: {
-        SetByte(buf, pos, 27)   pos = Add(pos, 1)
-        SetByte(buf, pos, 91)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 27)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 91)   pos = Add(pos, 1)
         pos = UIAni_Int(buf, pos, row)
-        SetByte(buf, pos, 59)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 59)   pos = Add(pos, 1)
         pos = UIAni_Int(buf, pos, col)
-        SetByte(buf, pos, 72)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 72)   pos = Add(pos, 1)
         ReturnValue(pos)
     }
 }
@@ -3009,19 +3009,19 @@ Function.UIAni_FgRGB {
     Input: bv:  Integer
     Output: Integer
     Body: {
-        SetByte(buf, pos, 27)   pos = Add(pos, 1)
-        SetByte(buf, pos, 91)   pos = Add(pos, 1)
-        SetByte(buf, pos, 51)   pos = Add(pos, 1)
-        SetByte(buf, pos, 56)   pos = Add(pos, 1)
-        SetByte(buf, pos, 59)   pos = Add(pos, 1)
-        SetByte(buf, pos, 50)   pos = Add(pos, 1)
-        SetByte(buf, pos, 59)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 27)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 91)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 51)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 56)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 59)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 50)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 59)   pos = Add(pos, 1)
         pos = UIAni_Int(buf, pos, r)
-        SetByte(buf, pos, 59)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 59)   pos = Add(pos, 1)
         pos = UIAni_Int(buf, pos, g)
-        SetByte(buf, pos, 59)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 59)   pos = Add(pos, 1)
         pos = UIAni_Int(buf, pos, bv)
-        SetByte(buf, pos, 109)  pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 109)  pos = Add(pos, 1)
         ReturnValue(pos)
     }
 }
@@ -3053,7 +3053,7 @@ Function.UIAni_DrawLogoRow {
         lpad = UIAniState.left_pad
         i = 0
         WhileLoop LessThan(i, lpad) {
-            SetByte(buf, pos, 32)
+            WRMEM_8(buf, pos, 32)
             pos = Add(pos, 1)
             i = Add(i, 1)
         }
@@ -3065,14 +3065,14 @@ Function.UIAni_DrawLogoRow {
         }
         i = 0
         WhileLoop LessThan(i, actual_l) {
-            SetByte(buf, pos, GetByte(row_str, i))
+            WRMEM_8(buf, pos, RDMEM_8(row_str, i))
             pos = Add(pos, 1)
             i = Add(i, 1)
         }
         dark = Subtract(UIAniK.LOGO_W, Add(actual_l, actual_r))
         i = 0
         WhileLoop LessThan(i, dark) {
-            SetByte(buf, pos, 32)
+            WRMEM_8(buf, pos, 32)
             pos = Add(pos, 1)
             i = Add(i, 1)
         }
@@ -3080,14 +3080,14 @@ Function.UIAni_DrawLogoRow {
         IfCondition LessThan(r_start, actual_l) ThenBlock: { r_start = actual_l }
         i = r_start
         WhileLoop LessThan(i, UIAniK.LOGO_W) {
-            SetByte(buf, pos, GetByte(row_str, i))
+            WRMEM_8(buf, pos, RDMEM_8(row_str, i))
             pos = Add(pos, 1)
             i = Add(i, 1)
         }
-        SetByte(buf, pos, 27)   pos = Add(pos, 1)
-        SetByte(buf, pos, 91)   pos = Add(pos, 1)
-        SetByte(buf, pos, 75)   pos = Add(pos, 1)
-        SetByte(buf, pos, 10)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 27)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 91)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 75)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 10)   pos = Add(pos, 1)
         ReturnValue(pos)
     }
 }
@@ -3113,29 +3113,29 @@ Function.UI.StartupAnimation {
         buf = Allocate(UIAniK.BUF_SZ)
 
         pos = 0
-        SetByte(buf, pos, 27)   pos = Add(pos, 1)
-        SetByte(buf, pos, 91)   pos = Add(pos, 1)
-        SetByte(buf, pos, 50)   pos = Add(pos, 1)
-        SetByte(buf, pos, 74)   pos = Add(pos, 1)
-        SetByte(buf, pos, 27)   pos = Add(pos, 1)
-        SetByte(buf, pos, 91)   pos = Add(pos, 1)
-        SetByte(buf, pos, 72)   pos = Add(pos, 1)
-        SetByte(buf, pos, 27)   pos = Add(pos, 1)
-        SetByte(buf, pos, 91)   pos = Add(pos, 1)
-        SetByte(buf, pos, 63)   pos = Add(pos, 1)
-        SetByte(buf, pos, 50)   pos = Add(pos, 1)
-        SetByte(buf, pos, 53)   pos = Add(pos, 1)
-        SetByte(buf, pos, 108)  pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 27)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 91)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 50)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 74)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 27)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 91)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 72)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 27)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 91)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 63)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 50)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 53)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 108)  pos = Add(pos, 1)
         UI_SplashWrite(buf, pos)
 
         frame = 0
         WhileLoop LessThan(frame, 25) {
             pos = 0
-            SetByte(buf, pos, 27)   pos = Add(pos, 1)
-            SetByte(buf, pos, 91)   pos = Add(pos, 1)
-            SetByte(buf, pos, 72)   pos = Add(pos, 1)
-            SetByte(buf, pos, 10)   pos = Add(pos, 1)
-            SetByte(buf, pos, 10)   pos = Add(pos, 1)
+            WRMEM_8(buf, pos, 27)   pos = Add(pos, 1)
+            WRMEM_8(buf, pos, 91)   pos = Add(pos, 1)
+            WRMEM_8(buf, pos, 72)   pos = Add(pos, 1)
+            WRMEM_8(buf, pos, 10)   pos = Add(pos, 1)
+            WRMEM_8(buf, pos, 10)   pos = Add(pos, 1)
 
             reveal_l = UIAniK.LOGO_W
             reveal_r = 0
@@ -3159,10 +3159,10 @@ Function.UI.StartupAnimation {
                 row = Add(row, 1)
             }
 
-            SetByte(buf, pos, 27)   pos = Add(pos, 1)
-            SetByte(buf, pos, 91)   pos = Add(pos, 1)
-            SetByte(buf, pos, 48)   pos = Add(pos, 1)
-            SetByte(buf, pos, 109)  pos = Add(pos, 1)
+            WRMEM_8(buf, pos, 27)   pos = Add(pos, 1)
+            WRMEM_8(buf, pos, 91)   pos = Add(pos, 1)
+            WRMEM_8(buf, pos, 48)   pos = Add(pos, 1)
+            WRMEM_8(buf, pos, 109)  pos = Add(pos, 1)
 
             IfCondition GreaterThan(frame, 4) ThenBlock: {
                 orbit_idx = Modulo(frame, 4)
@@ -3173,13 +3173,13 @@ Function.UI.StartupAnimation {
                 IfCondition EqualTo(orbit_idx, 2) ThenBlock: { orb_col = Add(lpad, 46) }
                 pos = UIAni_Goto(buf, pos, Add(UIAniState.logo_row, orb_row), orb_col)
                 pos = UIAni_FgRGB(buf, pos, 255, 0, 0)
-                SetByte(buf, pos, UIAniK.EYE_B0) pos = Add(pos, 1)
-                SetByte(buf, pos, UIAniK.EYE_B1) pos = Add(pos, 1)
-                SetByte(buf, pos, UIAniK.EYE_B2) pos = Add(pos, 1)
-                SetByte(buf, pos, 27)   pos = Add(pos, 1)
-                SetByte(buf, pos, 91)   pos = Add(pos, 1)
-                SetByte(buf, pos, 48)   pos = Add(pos, 1)
-                SetByte(buf, pos, 109)  pos = Add(pos, 1)
+                WRMEM_8(buf, pos, UIAniK.EYE_B0) pos = Add(pos, 1)
+                WRMEM_8(buf, pos, UIAniK.EYE_B1) pos = Add(pos, 1)
+                WRMEM_8(buf, pos, UIAniK.EYE_B2) pos = Add(pos, 1)
+                WRMEM_8(buf, pos, 27)   pos = Add(pos, 1)
+                WRMEM_8(buf, pos, 91)   pos = Add(pos, 1)
+                WRMEM_8(buf, pos, 48)   pos = Add(pos, 1)
+                WRMEM_8(buf, pos, 109)  pos = Add(pos, 1)
             }
 
             UI_SplashWrite(buf, pos)
@@ -3191,12 +3191,12 @@ Function.UI.StartupAnimation {
         }
 
         pos = 0
-        SetByte(buf, pos, 27)   pos = Add(pos, 1)
-        SetByte(buf, pos, 91)   pos = Add(pos, 1)
-        SetByte(buf, pos, 63)   pos = Add(pos, 1)
-        SetByte(buf, pos, 50)   pos = Add(pos, 1)
-        SetByte(buf, pos, 53)   pos = Add(pos, 1)
-        SetByte(buf, pos, 104)  pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 27)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 91)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 63)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 50)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 53)   pos = Add(pos, 1)
+        WRMEM_8(buf, pos, 104)  pos = Add(pos, 1)
         UI_SplashWrite(buf, pos)
 
         Deallocate(buf, UIAniK.BUF_SZ)
