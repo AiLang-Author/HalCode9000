@@ -170,8 +170,10 @@ Function.CCSleep_HandleRequest {
             ReturnValue(0)
         }
 
-        secs_str = UtilArgs_GetString(validated, "seconds", "90")
-        secs = StringToNumber(secs_str)
+        // UtilArgs has already filled in the default from the schema.
+        secs = 90
+        secs_str = UtilArgs_GetString(validated, "seconds")
+        IfCondition NotEqual(secs_str, 0) ThenBlock: { secs = StringToNumber(secs_str) }
 
         IfCondition LessThan(secs, 1)                         ThenBlock: { secs = 1 }
         IfCondition GreaterThan(secs, CCSleepConst.MAX_SECS)  ThenBlock: { secs = CCSleepConst.MAX_SECS }
