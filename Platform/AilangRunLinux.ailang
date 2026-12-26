@@ -29,10 +29,10 @@ Function.PlatformAilang_FillCompile {
     Input: source: Address
     Input: output: Address
     Body: {
-        StoreValue(argv, binary)
-        StoreValue(Add(argv, 8), source)
-        StoreValue(Add(argv, 16), output)
-        StoreValue(Add(argv, 24), 0)
+        WRMEM_64(argv, binary)
+        WRMEM_64(Add(argv, 8), source)
+        WRMEM_64(Add(argv, 16), output)
+        WRMEM_64(Add(argv, 24), 0)
         ReturnValue(0)
     }
 }
@@ -42,9 +42,9 @@ Function.PlatformAilang_FillAnalyze {
     Input: binary: Address
     Input: source: Address
     Body: {
-        StoreValue(argv, binary)
-        StoreValue(Add(argv, 8), source)
-        StoreValue(Add(argv, 16), 0)
+        WRMEM_64(argv, binary)
+        WRMEM_64(Add(argv, 8), source)
+        WRMEM_64(Add(argv, 16), 0)
         ReturnValue(0)
     }
 }
@@ -66,8 +66,8 @@ Function.PlatformAilang_Run {
             Deallocate(pf, 8)
             ReturnValue(-1)
         }
-        pipe_r = Dereference(pf, "dword")
-        pipe_w = Dereference(Add(pf, 4), "dword")
+        pipe_r = RDMEM_32(pf)
+        pipe_w = RDMEM_32(Add(pf, 4))
         Deallocate(pf, 8)
 
         pid = SystemCall(57, 0, 0, 0, 0, 0)
@@ -97,25 +97,25 @@ Function.PlatformAilang_Run {
             IfCondition LessEqual(n, 0) ThenBlock: { BreakLoop }
             used = Add(used, n)
         }
-        SetByte(out_buf, used, 0)
+        WRMEM_8(out_buf, used, 0)
         SystemCall(3, pipe_r, 0, 0, 0, 0)
 
         status_buf = Allocate(8)
-        StoreValue(status_buf, 0)
+        WRMEM_64(status_buf, 0)
         raw_status = 0
         reaped = 0
         wi = 0
         WhileLoop LessThan(wi, 600) {
             wr = SystemCall(61, pid, status_buf, 1, 0, 0)
             IfCondition GreaterThan(wr, 0) ThenBlock: {
-                raw_status = Dereference(status_buf, "dword")
+                raw_status = RDMEM_32(status_buf)
                 reaped = 1
                 BreakLoop
             }
             IfCondition LessThan(wr, 0) ThenBlock: { BreakLoop }
             ts = Allocate(16)
-            StoreValue(ts, 0)
-            StoreValue(Add(ts, 8), 100000000)
+            WRMEM_64(ts, 0)
+            WRMEM_64(Add(ts, 8), 100000000)
             SystemCall(35, ts, 0, 0, 0, 0)
             Deallocate(ts, 16)
             wi = Add(wi, 1)
@@ -123,11 +123,11 @@ Function.PlatformAilang_Run {
         IfCondition EqualTo(reaped, 0) ThenBlock: {
             SystemCall(62, pid, 9, 0, 0, 0)
             SystemCall(61, pid, status_buf, 0, 0, 0)
-            raw_status = Dereference(status_buf, "dword")
+            raw_status = RDMEM_32(status_buf)
         }
         Deallocate(status_buf, 8)
         code = BitwiseAnd(RightShift(raw_status, 8), 255)
-        StoreValue(exitp, code)
+        WRMEM_64(exitp, code)
         ReturnValue(used)
     }
 }

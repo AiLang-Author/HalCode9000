@@ -55,13 +55,13 @@ Function.PlatformIPC_Send {
     Body: {
         hdr = Allocate(4)
         b = BitwiseAnd(RightShift(len, 24), 255)
-        SetByte(hdr, 0, b)
+        WRMEM_8(hdr, 0, b)
         b = BitwiseAnd(RightShift(len, 16), 255)
-        SetByte(hdr, 1, b)
+        WRMEM_8(hdr, 1, b)
         b = BitwiseAnd(RightShift(len, 8), 255)
-        SetByte(hdr, 2, b)
+        WRMEM_8(hdr, 2, b)
         b = BitwiseAnd(len, 255)
-        SetByte(hdr, 3, b)
+        WRMEM_8(hdr, 3, b)
         n = Socket.Send(id, hdr, 4)
         Deallocate(hdr, 4)
         IfCondition NotEqual(n, 4) ThenBlock: { ReturnValue(-1) }
@@ -84,10 +84,10 @@ Function.PlatformIPC_Recv {
             Deallocate(hdr, 4)
             ReturnValue(-1)
         }
-        b3 = GetByte(hdr, 0)
-        b2 = GetByte(hdr, 1)
-        b1 = GetByte(hdr, 2)
-        b0 = GetByte(hdr, 3)
+        b3 = RDMEM_8(hdr, 0)
+        b2 = RDMEM_8(hdr, 1)
+        b1 = RDMEM_8(hdr, 2)
+        b0 = RDMEM_8(hdr, 3)
         Deallocate(hdr, 4)
         len = LeftShift(b3, 24)
         len = BitwiseOr(len, LeftShift(b2, 16))
@@ -97,7 +97,7 @@ Function.PlatformIPC_Recv {
         IfCondition GreaterThan(len, cap) ThenBlock: { ReturnValue(-1) }
         n = Socket.RecvExact(id, buf, len)
         IfCondition NotEqual(n, len) ThenBlock: { ReturnValue(-1) }
-        StoreValue(codep, 1)
+        WRMEM_64(codep, 1)
         ReturnValue(n)
     }
 }

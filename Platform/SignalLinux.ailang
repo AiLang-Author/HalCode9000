@@ -11,7 +11,7 @@ Function.PlatformSignal_Set {
     Body: {
         act = Allocate(32)
         MemorySet(act, 0, 32)
-        StoreValue(act, handler)
+        WRMEM_64(act, handler)
         r = SystemCall(13, sig, act, 0, 8)
         Deallocate(act, 32)
         ReturnValue(r)

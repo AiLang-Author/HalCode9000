@@ -14,7 +14,7 @@ Function.PlatformProc_Spawn {
         use_env = envp
         IfCondition EqualTo(envp, 0) ThenBlock: {
             use_env = Allocate(8)
-            StoreValue(use_env, 0)
+            WRMEM_64(use_env, 0)
         }
         pid = SystemCall(57, 0, 0, 0, 0, 0)
         IfCondition EqualTo(pid, 0) ThenBlock: {
@@ -38,7 +38,7 @@ Function.PlatformProc_SpawnWorker {
         use_env = envp
         IfCondition EqualTo(envp, 0) ThenBlock: {
             use_env = Allocate(8)
-            StoreValue(use_env, 0)
+            WRMEM_64(use_env, 0)
         }
         pid = SystemCall(57, 0, 0, 0, 0, 0)
         IfCondition LessThan(pid, 0) ThenBlock: { ReturnValue(pid) }
@@ -46,7 +46,7 @@ Function.PlatformProc_SpawnWorker {
             SystemCall(109, 0, 0, 0, 0, 0)
             SystemCall(157, 1, 15, 0, 0, 0)
             sigmask = Allocate(8)
-            StoreValue(sigmask, 16386)
+            WRMEM_64(sigmask, 16386)
             SystemCall(14, 1, sigmask, 0, 8, 0)
             Deallocate(sigmask, 8)
             devnull = SystemCall(2, "/dev/null", 1, 0, 0, 0)
@@ -103,7 +103,7 @@ Function.PlatformProc_SpawnStdio {
         use_env = envp
         IfCondition EqualTo(envp, 0) ThenBlock: {
             use_env = Allocate(8)
-            StoreValue(use_env, 0)
+            WRMEM_64(use_env, 0)
         }
         pid = SystemCall(57, 0, 0, 0, 0, 0)
         IfCondition LessThan(pid, 0) ThenBlock: { ReturnValue(pid) }
